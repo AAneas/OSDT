@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans le navigateur. Les cartes de cette première version sont des exemples de développement ; elles ne sont pas le catalogue officiel issu du Drive.
+Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans le navigateur. À la création, les sets de base rouge et vert (121 cartes d'excuse chacun) sont sélectionnés par défaut ; le choix s'applique aux parties locales comme aux salles en ligne. Le paquet d'action Freeplay est indépendant de cette sélection.
 
 ## Activer le jeu en ligne
 
@@ -35,4 +35,6 @@ Ajouter `VITE_SUPABASE_URL` et `VITE_SUPABASE_PUBLISHABLE_KEY` comme secrets du 
 
 ## Catalogue et illustrations
 
-Le jeu sépare le catalogue de cartes (actuellement exemples locaux dans `src/data/cards.ts`) et l’état de partie. Remplacer les exemples par un catalogue vérifié à partir des ressources partagées avant de publier. Les images doivent être exposées par des URL directement accessibles aux joueurs ; seuls ces URL doivent être stockées dans la base, jamais les octets d’image.
+Le catalogue des cartes d'excuse se trouve dans `src/data/baseCards.ts` : il contient les 121 cartes de chacun des sets rouge et vert, avec leurs descriptions, catégories et identifiants d'illustration Google Drive. `src/data/cards.ts` contient le paquet d'action commun. Les identifiants des cartes doivent rester stables, car ils sont utilisés dans l'état des parties en ligne.
+
+Les illustrations sont chargées depuis Google Drive avec une URL de miniature ; les fichiers doivent rester accessibles aux joueurs sans connexion à un compte Google. Les URL d'images ne sont pas stockées dans Supabase : seules les listes d'identifiants de cartes y sont enregistrées.

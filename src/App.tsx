@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
 import './App.css'
-import { ACTION_CARDS, EXCUSE_CARDS, type Card, type DeckKind } from './data/cards'
+import { ACTION_CARDS, EXCUSE_CARDS, LEGACY_EXCUSE_CARDS, type Card, type DeckKind } from './data/cards'
 import { isSupabaseConfigured } from './lib/supabase'
 import {
   createOnlineRoom,
@@ -46,9 +46,11 @@ type LocalGame = {
 type Screen = 'menu' | 'game'
 type SelectedCard = { playerId: string; cardId: string; deckKind: DeckKind } | null
 
-const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS].map((card) => [card.id, card]))
+const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS, ...LEGACY_EXCUSE_CARDS].map((card) => [card.id, card]))
 const LOCAL_GAME_KEY = 'osdt-freeplay-v1'
 const ONLINE_ROOM_KEY = 'osdt-freeplay-online-room'
+
+type BaseSetKey = 'red' | 'green'
 
 function shuffled(ids: string[]) {
   const result = [...ids]
@@ -59,9 +61,9 @@ function shuffled(ids: string[]) {
   return result
 }
 
-function createLocalGame(nickname: string): LocalGame {
+function createLocalGame(nickname: string, excuseCards: Card[]): LocalGame {
   const actions = shuffled(ACTION_CARDS.map((card) => card.id))
-  const excuses = shuffled(EXCUSE_CARDS.map((card) => card.id))
+  const excuses = shuffled(excuseCards.map((card) => card.id))
   const player: Player = {
     id: crypto.randomUUID(),
     nickname,
@@ -118,6 +120,7 @@ function App() {
   const [myPlayerId, setMyPlayerId] = useState(initialLocalGame?.players[0]?.id ?? '')
   const [nickname, setNickname] = useState('')
   const [joinCode, setJoinCode] = useState('')
+  const [selectedSets, setSelectedSets] = useState<Record<BaseSetKey, boolean>>({ red: true, green: true })
   const [selected, setSelected] = useState<SelectedCard>(null)
   const [roomPanelOpen, setRoomPanelOpen] = useState(false)
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null)
@@ -130,6 +133,10 @@ function App() {
 
   const me = game?.players.find((player) => player.id === myPlayerId) ?? null
   const onlineReady = isSupabaseConfigured()
+  const selectedExcuseCards = useMemo(
+    () => EXCUSE_CARDS.filter((card) => card.sourceDeck !== 'demo' && selectedSets[card.sourceDeck]),
+    [selectedSets],
+  )
 
   useEffect(() => {
     if (!game || game.online) return
@@ -198,7 +205,11 @@ function App() {
       setError('Choisis un pseudo pour commencer.')
       return
     }
-    const newGame = createLocalGame(name)
+    if (selectedExcuseCards.length < 3) {
+      setError('Sélectionne au moins un set de cartes.')
+      return
+    }
+    const newGame = createLocalGame(name, selectedExcuseCards)
     localStorage.removeItem(ONLINE_ROOM_KEY)
     setGame(newGame)
     setMyPlayerId(newGame.players[0].id)
@@ -210,11 +221,12 @@ function App() {
   async function createRoom() {
     const name = nickname.trim()
     if (!name) return setError('Choisis un pseudo avant de créer la partie.')
+    if (selectedExcuseCards.length < 3) return setError('Sélectionne au moins un set de cartes.')
     if (!onlineReady) return setError('Le mode en ligne nécessite VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans .env.local.')
     setBusy(true)
     setError('')
     try {
-      const snapshot = await createOnlineRoom(name, ACTION_CARDS, EXCUSE_CARDS)
+      const snapshot = await createOnlineRoom(name, ACTION_CARDS, selectedExcuseCards)
       localStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
       setGame(fromOnlineSnapshot(snapshot))
       setMyPlayerId(snapshot.myPlayerId)
@@ -526,16 +538,27 @@ function App() {
           <h2>Installez-vous à la table</h2>
           <p>Choisissez un pseudo puis créez une salle ou rejoignez vos compagnons.</p>
         </div>
+        <fieldset className="set-picker">
+          <legend className="field-label">SETS DE CARTES</legend>
+          <label className="set-option">
+            <input type="checkbox" checked={selectedSets.red} onChange={() => setSelectedSets((current) => ({ ...current, red: !current.red }))} />
+            <span>Set de base rouge</span><small>121 cartes</small>
+          </label>
+          <label className="set-option">
+            <input type="checkbox" checked={selectedSets.green} onChange={() => setSelectedSets((current) => ({ ...current, green: !current.green }))} />
+            <span>Set de base vert</span><small>121 cartes</small>
+          </label>
+        </fieldset>
         <label className="field-label" htmlFor="nickname">TON PSEUDO</label>
         <input id="nickname" className="text-input" value={nickname} maxLength={24} placeholder="Ex. Gobelin numéro 4" onChange={(event) => setNickname(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !joinCode) void startLocal() }} />
         <div className="start-actions">
-          <button className="primary-button" disabled={busy} onClick={() => void createRoom()}><span>✦</span> Créer une salle en ligne</button>
+          <button className="primary-button" disabled={busy || selectedExcuseCards.length < 3} onClick={() => void createRoom()}><span>✦</span> Créer une salle en ligne</button>
           <div className="or-divider"><span>OU</span></div>
           <div className="join-row">
             <input className="text-input code-input" maxLength={10} placeholder="CODE DE SALLE" value={joinCode} onChange={(event) => setJoinCode(event.target.value.toUpperCase())} aria-label="Code de salle" onKeyDown={(event) => { if (event.key === 'Enter') void joinRoom() }} />
             <button className="secondary-button" disabled={busy} onClick={() => void joinRoom()}>Rejoindre <span>→</span></button>
           </div>
-          <button className="local-button" disabled={busy} onClick={() => void startLocal()}>Jouer en local sur cet appareil <span>↗</span></button>
+          <button className="local-button" disabled={busy || selectedExcuseCards.length < 3} onClick={() => void startLocal()}>Jouer en local sur cet appareil <span>↗</span></button>
           {readLocalGame() && <button className="resume-button" onClick={resumeLocal}>Reprendre ma partie locale</button>}
         </div>
         <div className="online-note"><i className={onlineReady ? 'online-ready' : ''} />{onlineReady ? 'Connexion en ligne configurée' : 'Le jeu local est prêt. Pour jouer en ligne, configure Supabase (voir README).'}</div>
@@ -560,12 +583,31 @@ function CardTile({ card, subtitle, selected, dragging = false, compact = false,
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
   onDragEnd?: () => void
 }) {
+  const [failedImage, setFailedImage] = useState<{ imageId: string; sourceIndex: number } | null>(null)
+  const imageSourceIndex = failedImage && failedImage.imageId === card.imageId ? failedImage.sourceIndex : 0
+  const imageUrls = card.imageId
+    ? [
+      `https://lh3.googleusercontent.com/d/${card.imageId}=w320`,
+      `https://drive.google.com/thumbnail?id=${card.imageId}&sz=w320`,
+    ]
+    : []
   const contents = (
     <>
+      {imageUrls[imageSourceIndex] && <img
+        className="card-artwork"
+        src={imageUrls[imageSourceIndex]}
+        alt=""
+        loading="lazy"
+        crossOrigin="anonymous"
+        onError={() => {
+          if (card.imageId) setFailedImage({ imageId: card.imageId, sourceIndex: imageSourceIndex + 1 })
+        }}
+      />}
       <span className="card-sigil">{card.deckKind === 'action' ? card.symbol : card.symbol}</span>
       <span className="card-type">{card.deckKind === 'action' ? 'ACTION' : card.type.toUpperCase()}</span>
-      <span className="card-title">{card.title}</span>
-      <span className="card-description">{card.description}</span>
+      <span className="card-title" title={card.title}>{card.title}</span>
+      {card.subtitle && <span className="card-subtitle" title={card.subtitle}>{card.subtitle}</span>}
+      <span className="card-description" title={card.description}>{card.description}</span>
       <span className="card-card-footer">{subtitle ?? (card.deckKind === 'action' ? 'CARTE ACTION' : 'CARTE EXCUSE')}</span>
     </>
   )

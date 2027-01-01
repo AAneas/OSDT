@@ -1,14 +1,18 @@
+import { BASE_CARDS } from './baseCards'
+
 export type DeckKind = 'action' | 'excuse'
 
 export type Card = {
   id: string
   title: string
+  subtitle?: string
   description: string
   type: 'item' | 'place' | 'character' | 'monster' | 'event' | 'special'
   deckKind: DeckKind
-  sourceDeck: 'demo'
+  sourceDeck: 'demo' | 'red' | 'green'
   hasSkulls?: boolean
   effect?: 'main' | 'mains' | 'doigt' | 'pouce' | 'main-doigt'
+  imageId?: string
   imageUrl?: string
   symbol: string
 }
@@ -22,7 +26,7 @@ const ACTION_TEMPLATES: Card[] = [
   { id: '10000000-0000-4000-8000-000000000006', title: 'Silence dans les rangs', description: 'Tout le monde se tait. Enfin, presque.', type: 'special', deckKind: 'action', sourceDeck: 'demo', effect: 'main', hasSkulls: false, symbol: '🤫' },
 ]
 
-const EXCUSE_TEMPLATES: Card[] = [
+const LEGACY_EXCUSE_TEMPLATES: Card[] = [
   { id: '20000000-0000-4000-8000-000000000001', title: 'La clé rouillée', description: 'Elle ouvrait sûrement la bonne porte. Sûrement.', type: 'item', deckKind: 'excuse', sourceDeck: 'demo', symbol: '⚿' },
   { id: '20000000-0000-4000-8000-000000000002', title: 'Le vieux moulin', description: 'Le vent a tourné juste au mauvais moment.', type: 'place', deckKind: 'excuse', sourceDeck: 'demo', symbol: '⌂' },
   { id: '20000000-0000-4000-8000-000000000003', title: 'Le marchand louche', description: 'Il avait juré que le raccourci était sûr.', type: 'character', deckKind: 'excuse', sourceDeck: 'demo', symbol: '♙' },
@@ -47,4 +51,5 @@ function makeDeckCopies(templates: Card[], copiesPerCard = 4) {
 }
 
 export const ACTION_CARDS = makeDeckCopies(ACTION_TEMPLATES)
-export const EXCUSE_CARDS = makeDeckCopies(EXCUSE_TEMPLATES)
+export const LEGACY_EXCUSE_CARDS = makeDeckCopies(LEGACY_EXCUSE_TEMPLATES)
+export const EXCUSE_CARDS = BASE_CARDS

@@ -31,6 +31,11 @@
 .field-label { display: block; margin: 0 0 7px; color: #c7bda8; font-size: 9px; font-weight: 700; letter-spacing: .16em; }
 .text-input { width: 100%; min-height: 42px; border: 1px solid rgba(230,216,188,.18); border-radius: 2px; background: #141412; padding: 0 13px; color: var(--ink); font-size: 12px; transition: border-color .2s, background .2s; }
 .text-input::placeholder { color: #777267; }.text-input:focus { border-color: rgba(214,173,105,.7); background: #191815; outline: none; }
+.set-picker { display: grid; gap: 7px; margin: 0 0 17px; padding: 11px 12px 12px; border: 1px solid rgba(230,216,188,.15); }
+.set-picker legend { padding: 0 5px; }
+.set-option { display: flex; align-items: center; gap: 9px; color: #d7ceb9; font-size: 11px; cursor: pointer; }
+.set-option input { accent-color: #b18b52; }
+.set-option small { margin-left: auto; color: #8e887c; font-size: 9px; }
 .start-actions { margin-top: 12px; }
 .primary-button, .secondary-button, .local-button, .resume-button { cursor: pointer; transition: .18s ease; }
 .primary-button { width: 100%; height: 43px; border: 1px solid #bc9558; border-radius: 2px; background: linear-gradient(100deg, #b18b52, #9b7041); color: #171410; font-size: 12px; font-weight: 700; }
@@ -114,12 +119,14 @@
 .playing-card.is-selected { z-index: 4; transform: translateY(-9px); border-color: #e3bd78; box-shadow: 0 0 0 2px #d6ad69, 0 14px 28px #0009; }
 .card-action { background: linear-gradient(151deg, #d6c6a9 0%, #bda987 100%); }.card-excuse { background: linear-gradient(151deg, #e5dbc6 0%, #cbbd9e 100%); }
 .card-sigil { z-index: 1; display: grid; width: 23px; height: 23px; place-items: center; margin-bottom: 9px; border: 1px solid rgba(52,42,29,.38); border-radius: 50%; color: #51412f; font: 17px 'Spectral', Georgia, serif; }
+.card-artwork { z-index: 1; width: calc(100% + 22px); height: 38px; flex: 0 0 38px; object-fit: cover; margin: -12px -11px 5px; border-bottom: 1px solid rgba(71,57,38,.22); }
 .card-type { z-index: 1; margin-bottom: 4px; color: #71634d; font-size: 6px; font-weight: 700; letter-spacing: .17em; }
-.card-title { z-index: 1; color: #211b15; font: 600 15px/1.15 'Spectral', Georgia, serif; }
-.card-description { z-index: 1; margin-top: 6px; color: #544a3b; font: 9px/1.45 'DM Sans', sans-serif; }
+.card-title { z-index: 1; display: -webkit-box; overflow: hidden; color: #211b15; font: 600 15px/1.15 'Spectral', Georgia, serif; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.card-subtitle { z-index: 1; max-width: 100%; overflow: hidden; margin-top: 2px; color: #665942; font: italic 8px/1.2 'DM Sans', sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+.card-description { z-index: 1; display: -webkit-box; overflow: hidden; margin-top: 5px; color: #544a3b; font: 8px/1.35 'DM Sans', sans-serif; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .card-card-footer { z-index: 1; width: 100%; margin-top: auto; padding-top: 5px; border-top: 1px solid rgba(71,57,38,.22); color: #776a54; font-size: 6px; letter-spacing: .12em; text-transform: uppercase; }
 .card-compact { flex: 0 0 103px; height: 136px; padding: 8px; cursor: default; transform: rotate(calc((var(--card-index) - 2) * .5deg)); }
-.card-compact:hover { transform: none; }.card-compact .card-sigil { width: 19px; height: 19px; margin-bottom: 5px; font-size: 14px; }.card-compact .card-title { font-size: 12px; }.card-compact .card-description { font-size: 7px; }.card-compact .card-card-footer { font-size: 5px; }
+.card-compact:hover { transform: none; }.card-compact .card-artwork { width: calc(100% + 16px); height: 30px; flex-basis: 30px; margin: -8px -8px 4px; }.card-compact .card-sigil { width: 19px; height: 19px; margin-bottom: 5px; font-size: 14px; }.card-compact .card-title { font-size: 12px; }.card-compact .card-subtitle { font-size: 7px; }.card-compact .card-description { font-size: 7px; -webkit-line-clamp: 2; }.card-compact .card-card-footer { font-size: 5px; }
 .card-compact.stack-on-previous { z-index: calc(var(--card-index) + 2); margin-left: -58px; transform: translateY(30px) rotate(1deg); }
 .no-cards { align-self: center; color: #8e887c; font-size: 10px; }
 .hand-footer { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 15px; border-top: 1px solid var(--line); color: #928c7e; font-size: 9px; }
