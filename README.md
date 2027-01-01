@@ -15,10 +15,10 @@ Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans 
 
 1. Créer un projet Supabase et activer **Anonymous Sign-Ins** dans les paramètres Auth.
 2. Appliquer la migration `supabase/migrations/20270101000000_freeplay.sql` avec la CLI Supabase ou l’éditeur SQL.
-3. Copier `.env.example` vers `.env.local` et y renseigner `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY`.
+3. Copier `.env.example` vers `.env.local` et y renseigner `VITE_SUPABASE_URL` et `VITE_SUPABASE_PUBLISHABLE_KEY` avec une clé `sb_publishable_`.
 4. Redémarrer le serveur de développement ou reconstruire l’application.
 
-Les mains privées ne sont pas incluses dans les tables accessibles aux autres joueurs. Les fonctions RPC valident l’appartenance à la salle et modifient les mains, les pioches et le plateau de manière transactionnelle. N’ajoutez jamais la clé `service_role` dans les variables `VITE_*`.
+Les mains privées ne sont pas incluses dans les tables accessibles aux autres joueurs. Les fonctions RPC valident l’appartenance à la salle et modifient les mains, les pioches et le plateau de manière transactionnelle. N’ajoutez jamais une clé `sb_secret_` ou `service_role` dans les variables `VITE_*` : le build les refuse.
 
 ## Vérifications
 
@@ -31,7 +31,7 @@ npm run build
 
 Le dépôt cible est `AAneas/OSDT` et la base Vite est configurée pour `https://aaneas.github.io/OSDT/`. Le workflow `.github/workflows/deploy.yml` construit puis publie le site sur GitHub Pages à chaque push sur `main`. Dans les paramètres GitHub Pages, sélectionner **GitHub Actions** comme source de déploiement.
 
-Ajouter `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` comme secrets du dépôt pour activer le mode en ligne sur le site. Aucun workflow ne doit contenir la clé Supabase `service_role`.
+Ajouter `VITE_SUPABASE_URL` et `VITE_SUPABASE_PUBLISHABLE_KEY` comme secrets du dépôt pour activer le mode en ligne sur le site. Utiliser uniquement une clé `sb_publishable_`, jamais `sb_secret_`.
 
 ## Catalogue et illustrations
 
