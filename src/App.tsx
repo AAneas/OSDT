@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
 import './App.css'
-import { ACTION_CARDS, EXCUSE_CARDS, LEGACY_EXCUSE_CARDS, type Card, type DeckKind } from './data/cards'
+import { ACTION_CARDS, EXCUSE_CARDS, LEGACY_ACTION_CARDS, LEGACY_EXCUSE_CARDS, type Card, type DeckKind } from './data/cards'
 import { isSupabaseConfigured } from './lib/supabase'
 import {
   createOnlineRoom,
@@ -46,7 +46,7 @@ type LocalGame = {
 type Screen = 'menu' | 'game'
 type SelectedCard = { playerId: string; cardId: string; deckKind: DeckKind } | null
 
-const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS, ...LEGACY_EXCUSE_CARDS].map((card) => [card.id, card]))
+const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS, ...LEGACY_ACTION_CARDS, ...LEGACY_EXCUSE_CARDS].map((card) => [card.id, card]))
 const LOCAL_GAME_KEY = 'osdt-freeplay-v1'
 const ONLINE_ROOM_KEY = 'osdt-freeplay-online-room'
 
@@ -61,8 +61,8 @@ function shuffled(ids: string[]) {
   return result
 }
 
-function createLocalGame(nickname: string, excuseCards: Card[]): LocalGame {
-  const actions = shuffled(ACTION_CARDS.map((card) => card.id))
+function createLocalGame(nickname: string, actionCards: Card[], excuseCards: Card[]): LocalGame {
+  const actions = shuffled(actionCards.map((card) => card.id))
   const excuses = shuffled(excuseCards.map((card) => card.id))
   const player: Player = {
     id: crypto.randomUUID(),
@@ -122,6 +122,7 @@ function App() {
   const [joinCode, setJoinCode] = useState('')
   const [selectedSets, setSelectedSets] = useState<Record<BaseSetKey, boolean>>({ red: true, green: true })
   const [selected, setSelected] = useState<SelectedCard>(null)
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null)
   const [roomPanelOpen, setRoomPanelOpen] = useState(false)
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null)
   const [isDragOverTable, setIsDragOverTable] = useState(false)
@@ -133,6 +134,10 @@ function App() {
 
   const me = game?.players.find((player) => player.id === myPlayerId) ?? null
   const onlineReady = isSupabaseConfigured()
+  const selectedActionCards = useMemo(
+    () => ACTION_CARDS.filter((card) => card.sourceDeck !== 'demo' && selectedSets[card.sourceDeck]),
+    [selectedSets],
+  )
   const selectedExcuseCards = useMemo(
     () => EXCUSE_CARDS.filter((card) => card.sourceDeck !== 'demo' && selectedSets[card.sourceDeck]),
     [selectedSets],
@@ -194,6 +199,7 @@ function App() {
   }, [game?.id, game?.online])
 
   const selectedCard = selected ? cardById.get(selected.cardId) : undefined
+  const previewCard = hoveredCardId ? cardById.get(hoveredCardId) ?? selectedCard : selectedCard
   const deckCounts = useMemo(() => ({
     actions: game?.online ? undefined : game?.actionDeck.length,
     excuses: game?.online ? undefined : game?.excuseDeck.length,
@@ -205,11 +211,11 @@ function App() {
       setError('Choisis un pseudo pour commencer.')
       return
     }
-    if (selectedExcuseCards.length < 3) {
+    if (selectedActionCards.length < 3 || selectedExcuseCards.length < 3) {
       setError('Sélectionne au moins un set de cartes.')
       return
     }
-    const newGame = createLocalGame(name, selectedExcuseCards)
+    const newGame = createLocalGame(name, selectedActionCards, selectedExcuseCards)
     localStorage.removeItem(ONLINE_ROOM_KEY)
     setGame(newGame)
     setMyPlayerId(newGame.players[0].id)
@@ -221,12 +227,12 @@ function App() {
   async function createRoom() {
     const name = nickname.trim()
     if (!name) return setError('Choisis un pseudo avant de créer la partie.')
-    if (selectedExcuseCards.length < 3) return setError('Sélectionne au moins un set de cartes.')
+    if (selectedActionCards.length < 3 || selectedExcuseCards.length < 3) return setError('Sélectionne au moins un set de cartes.')
     if (!onlineReady) return setError('Le mode en ligne nécessite VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans .env.local.')
     setBusy(true)
     setError('')
     try {
-      const snapshot = await createOnlineRoom(name, ACTION_CARDS, selectedExcuseCards)
+      const snapshot = await createOnlineRoom(name, selectedActionCards, selectedExcuseCards)
       localStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
       setGame(fromOnlineSnapshot(snapshot))
       setMyPlayerId(snapshot.myPlayerId)
@@ -324,6 +330,7 @@ function App() {
         })
       }
       setSelected(null)
+      setHoveredCardId(null)
       setNotice(discard ? 'Carte défaussée.' : 'Carte posée sur le plateau.')
     } catch (caught) {
       setError(errorMessage(caught))
@@ -366,6 +373,7 @@ function App() {
     setMyPlayerId('')
     setScreen('menu')
     setSelected(null)
+    setHoveredCardId(null)
     setError('')
     setNotice('')
   }
@@ -403,6 +411,7 @@ function App() {
         </header>
 
         <div className={`game-layout ${roomPanelOpen ? 'room-open' : 'room-collapsed'}`}>
+          <div className="room-column">
           <aside className={`players-panel panel ${roomPanelOpen ? '' : 'is-collapsed'}`}>
             {!roomPanelOpen ? (
               <button className="room-toggle room-toggle-collapsed" onClick={() => setRoomPanelOpen(true)} aria-label={`Déplier la salle, ${game.players.length} joueurs`} aria-expanded={false}>
@@ -435,6 +444,16 @@ function App() {
             </>
             )}
           </aside>
+          {roomPanelOpen && previewCard && <section className="card-preview panel" aria-live="polite">
+            <span className="eyebrow">
+              {previewCard.deckKind === 'action' ? 'ACTION' : previewCard.type.toUpperCase()}
+              {previewCard.sourceDeck !== 'demo' && ` · SET ${previewCard.sourceDeck === 'red' ? 'ROUGE' : 'VERT'}`}
+            </span>
+            <h3>{previewCard.title}</h3>
+            {previewCard.subtitle && <p className="card-preview-subtitle">{previewCard.subtitle}</p>}
+            <p>{previewCard.description}</p>
+          </section>}
+          </div>
 
           <section className="table-area">
             <div className="table-heading">
@@ -462,7 +481,10 @@ function App() {
                     const previousCard = index > 0 ? cardById.get(game.board[index - 1].cardId) : undefined
                     const stackOnPrevious = previousCard?.effect === 'main'
                       || (previousCard?.effect === 'doigt' && card.deckKind === 'excuse')
-                    return <CardTile key={entry.id} card={card} subtitle={owner?.nickname ?? 'Gobelin'} compact index={index} stackOnPrevious={stackOnPrevious} />
+                    return <div className="played-card-wrap" key={entry.id}>
+                      <CardTile card={card} compact index={index} stackOnPrevious={stackOnPrevious} onHoverChange={setHoveredCardId} />
+                      <span className="played-card-owner">{owner?.nickname ?? 'Gobelin'}</span>
+                    </div>
                   })}
                 </div>
               )}
@@ -484,18 +506,17 @@ function App() {
               <div className="hand-cards">
                 {(me?.actions ?? []).map((id) => {
                   const card = cardById.get(id)
-                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'action' })} /> : null
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => { setHoveredCardId(id); setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'action' }) }} /> : null
                 })}
                 {(me?.excuses ?? []).map((id) => {
                   const card = cardById.get(id)
-                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'excuse' })} /> : null
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => { setHoveredCardId(id); setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'excuse' }) }} /> : null
                 })}
                 {(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) === 0 && <p className="no-cards">Ta main est vide. Pioche une carte pour continuer.</p>}
               </div>
               <div className="hand-footer">
                 <span>Choisis une carte ou glisse-la sur le tapis pour la poser.</span>
                 {selectedCard && <div className="selected-actions">
-                  <span className="selected-name">{selectedCard.title}</span>
                   <button className="discard-button" onClick={() => void playOrDiscard(true)}>Défausser</button>
                   <button className="play-button" onClick={() => void playOrDiscard(false)}>Poser sur la table <span>↗</span></button>
                 </div>}
@@ -542,23 +563,23 @@ function App() {
           <legend className="field-label">SETS DE CARTES</legend>
           <label className="set-option">
             <input type="checkbox" checked={selectedSets.red} onChange={() => setSelectedSets((current) => ({ ...current, red: !current.red }))} />
-            <span>Set de base rouge</span><small>121 cartes</small>
+            <span>Set de base rouge</span><small>121 excuses · 12 actions</small>
           </label>
           <label className="set-option">
             <input type="checkbox" checked={selectedSets.green} onChange={() => setSelectedSets((current) => ({ ...current, green: !current.green }))} />
-            <span>Set de base vert</span><small>121 cartes</small>
+            <span>Set de base vert</span><small>121 excuses · 12 actions</small>
           </label>
         </fieldset>
         <label className="field-label" htmlFor="nickname">TON PSEUDO</label>
         <input id="nickname" className="text-input" value={nickname} maxLength={24} placeholder="Ex. Gobelin numéro 4" onChange={(event) => setNickname(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !joinCode) void startLocal() }} />
         <div className="start-actions">
-          <button className="primary-button" disabled={busy || selectedExcuseCards.length < 3} onClick={() => void createRoom()}><span>✦</span> Créer une salle en ligne</button>
+          <button className="primary-button" disabled={busy || selectedActionCards.length < 3 || selectedExcuseCards.length < 3} onClick={() => void createRoom()}><span>✦</span> Créer une salle en ligne</button>
           <div className="or-divider"><span>OU</span></div>
           <div className="join-row">
             <input className="text-input code-input" maxLength={10} placeholder="CODE DE SALLE" value={joinCode} onChange={(event) => setJoinCode(event.target.value.toUpperCase())} aria-label="Code de salle" onKeyDown={(event) => { if (event.key === 'Enter') void joinRoom() }} />
             <button className="secondary-button" disabled={busy} onClick={() => void joinRoom()}>Rejoindre <span>→</span></button>
           </div>
-          <button className="local-button" disabled={busy || selectedExcuseCards.length < 3} onClick={() => void startLocal()}>Jouer en local sur cet appareil <span>↗</span></button>
+          <button className="local-button" disabled={busy || selectedActionCards.length < 3 || selectedExcuseCards.length < 3} onClick={() => void startLocal()}>Jouer en local sur cet appareil <span>↗</span></button>
           {readLocalGame() && <button className="resume-button" onClick={resumeLocal}>Reprendre ma partie locale</button>}
         </div>
         <div className="online-note"><i className={onlineReady ? 'online-ready' : ''} />{onlineReady ? 'Connexion en ligne configurée' : 'Le jeu local est prêt. Pour jouer en ligne, configure Supabase (voir README).'}</div>
@@ -571,15 +592,15 @@ function App() {
   )
 }
 
-function CardTile({ card, subtitle, selected, dragging = false, compact = false, index = 0, stackOnPrevious = false, onClick, onDragStart, onDragEnd }: {
+function CardTile({ card, selected, dragging = false, compact = false, index = 0, stackOnPrevious = false, onClick, onHoverChange, onDragStart, onDragEnd }: {
   card: Card
-  subtitle?: string
   selected?: boolean
   dragging?: boolean
   compact?: boolean
   index?: number
   stackOnPrevious?: boolean
   onClick?: () => void
+  onHoverChange?: (cardId: string) => void
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
   onDragEnd?: () => void
 }) {
@@ -591,29 +612,21 @@ function CardTile({ card, subtitle, selected, dragging = false, compact = false,
       `https://drive.google.com/thumbnail?id=${card.imageId}&sz=w320`,
     ]
     : []
-  const contents = (
-    <>
-      {imageUrls[imageSourceIndex] && <img
+  const contents = imageUrls[imageSourceIndex] ? (
+      <img
         className="card-artwork"
         src={imageUrls[imageSourceIndex]}
-        alt=""
+        alt={card.title}
         loading="lazy"
         crossOrigin="anonymous"
         onError={() => {
           if (card.imageId) setFailedImage({ imageId: card.imageId, sourceIndex: imageSourceIndex + 1 })
         }}
-      />}
-      <span className="card-sigil">{card.deckKind === 'action' ? card.symbol : card.symbol}</span>
-      <span className="card-type">{card.deckKind === 'action' ? 'ACTION' : card.type.toUpperCase()}</span>
-      <span className="card-title" title={card.title}>{card.title}</span>
-      {card.subtitle && <span className="card-subtitle" title={card.subtitle}>{card.subtitle}</span>}
-      <span className="card-description" title={card.description}>{card.description}</span>
-      <span className="card-card-footer">{subtitle ?? (card.deckKind === 'action' ? 'CARTE ACTION' : 'CARTE EXCUSE')}</span>
-    </>
-  )
+      />
+    ) : <span className="card-art-fallback" aria-hidden="true">{card.symbol}</span>
   const classes = `playing-card ${card.deckKind === 'action' ? 'card-action' : 'card-excuse'} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${selected ? 'is-selected' : ''} ${dragging ? 'is-dragging' : ''}`
-  if (onClick) return <button className={classes} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd} draggable aria-pressed={selected}>{contents}</button>
-  return <article className={classes} style={{ '--card-index': index } as CSSProperties}>{contents}</article>
+  if (onClick) return <button className={classes} onClick={onClick} onMouseEnter={() => onHoverChange?.(card.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} draggable aria-label={card.title} aria-pressed={selected}>{contents}</button>
+  return <article className={classes} onMouseEnter={() => onHoverChange?.(card.id)} style={{ '--card-index': index } as CSSProperties} aria-label={card.title}>{contents}</article>
 }
 
 function errorMessage(error: unknown) {

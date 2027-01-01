@@ -1,3 +1,4 @@
+import { BASE_ACTION_CARDS } from './actionCards'
 import { BASE_CARDS } from './baseCards'
 
 export type DeckKind = 'action' | 'excuse'
@@ -17,7 +18,7 @@ export type Card = {
   symbol: string
 }
 
-const ACTION_TEMPLATES: Card[] = [
+const LEGACY_ACTION_TEMPLATES: Card[] = [
   { id: '10000000-0000-4000-8000-000000000001', title: 'Rejeter la faute', description: 'Désigne le prochain responsable de cette catastrophe.', type: 'special', deckKind: 'action', sourceDeck: 'demo', effect: 'doigt', hasSkulls: false, symbol: '☞' },
   { id: '10000000-0000-4000-8000-000000000002', title: 'Interruption', description: 'Coupe la parole et change la version des faits.', type: 'special', deckKind: 'action', sourceDeck: 'demo', effect: 'main', hasSkulls: false, symbol: '✋' },
   { id: '10000000-0000-4000-8000-000000000003', title: 'J’étais le dernier dans la queue', description: 'Une permutation de mains qui sent mauvais.', type: 'special', deckKind: 'action', sourceDeck: 'demo', effect: 'pouce', hasSkulls: true, symbol: '☟' },
@@ -50,6 +51,7 @@ function makeDeckCopies(templates: Card[], copiesPerCard = 4) {
   ).flat()
 }
 
-export const ACTION_CARDS = makeDeckCopies(ACTION_TEMPLATES)
+export const LEGACY_ACTION_CARDS = makeDeckCopies(LEGACY_ACTION_TEMPLATES)
 export const LEGACY_EXCUSE_CARDS = makeDeckCopies(LEGACY_EXCUSE_TEMPLATES)
+export const ACTION_CARDS = BASE_ACTION_CARDS
 export const EXCUSE_CARDS = BASE_CARDS

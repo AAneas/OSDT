@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans le navigateur. À la création, les sets de base rouge et vert (121 cartes d'excuse chacun) sont sélectionnés par défaut ; le choix s'applique aux parties locales comme aux salles en ligne. Le paquet d'action Freeplay est indépendant de cette sélection.
+Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans le navigateur. À la création, les sets de base rouge et vert (121 cartes d'excuse et 12 cartes Action chacun) sont sélectionnés par défaut ; le choix s'applique aux parties locales comme aux salles en ligne.
 
 ## Activer le jeu en ligne
 
@@ -35,6 +35,6 @@ Ajouter `VITE_SUPABASE_URL` et `VITE_SUPABASE_PUBLISHABLE_KEY` comme secrets du 
 
 ## Catalogue et illustrations
 
-Le catalogue des cartes d'excuse se trouve dans `src/data/baseCards.ts` : il contient les 121 cartes de chacun des sets rouge et vert, avec leurs descriptions, catégories et identifiants d'illustration Google Drive. `src/data/cards.ts` contient le paquet d'action commun. Les identifiants des cartes doivent rester stables, car ils sont utilisés dans l'état des parties en ligne.
+Les catalogues des cartes se trouvent dans `src/data/baseCards.ts` (excuses) et `src/data/actionCards.ts` (actions). Ils contiennent les cartes des sets rouge et vert avec leurs illustrations Google Drive ; les cartes Action vertes contiennent aussi leur texte officiel. Les illustrations Action rouges fournies ne comportent que le geste et la catégorie, sans texte de règle. `src/data/cards.ts` conserve les anciennes cartes de démonstration uniquement pour restaurer les parties déjà sauvegardées. Les identifiants des cartes doivent rester stables, car ils sont utilisés dans l'état des parties en ligne.
 
-Les illustrations sont chargées depuis Google Drive avec une URL de miniature ; les fichiers doivent rester accessibles aux joueurs sans connexion à un compte Google. Les URL d'images ne sont pas stockées dans Supabase : seules les listes d'identifiants de cartes y sont enregistrées.
+Les cartes affichent uniquement leur illustration complète, sans recadrage ; survoler ou sélectionner une carte affiche son texte sous le panneau « La salle » lorsqu'il est déplié. Les illustrations sont chargées depuis Google Drive avec une URL de miniature ; les fichiers doivent rester accessibles aux joueurs sans connexion à un compte Google. Les URL d'images ne sont pas stockées dans Supabase : seules les listes d'identifiants de cartes y sont enregistrées.
