@@ -97,7 +97,7 @@
 .players-panel.is-collapsed { padding: 0; }
 .card-preview { padding: 14px; }
 .card-preview-image-button { display: grid; width: 100%; height: 190px; place-items: center; margin: 0 0 12px; padding: 0; overflow: hidden; border: 0; background: transparent; cursor: zoom-in; }
-.card-preview-artwork { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 51%; filter: drop-shadow(0 6px 12px #0008); }
+.card-preview-artwork { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: cover; object-position: center 51%; filter: drop-shadow(0 6px 12px #0008); }
 .card-preview .eyebrow { display: block; line-height: 1.5; }
 .card-preview h3 { margin: 8px 0 0; color: #e9e1d0; font: 500 18px/1.2 'Spectral', Georgia, serif; }
 .card-preview p { margin: 8px 0 0; color: #b7ad99; font-size: 10px; line-height: 1.6; }
