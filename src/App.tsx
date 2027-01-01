@@ -48,6 +48,7 @@ type SelectedCard = { playerId: string; cardId: string; deckKind: DeckKind } | n
 
 const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS].map((card) => [card.id, card]))
 const LOCAL_GAME_KEY = 'osdt-freeplay-v1'
+const ONLINE_ROOM_KEY = 'osdt-freeplay-online-room'
 
 function shuffled(ids: string[]) {
   const result = [...ids]
@@ -110,9 +111,11 @@ function readLocalGame(): LocalGame | null {
 }
 
 function App() {
-  const [screen, setScreen] = useState<Screen>('menu')
-  const [game, setGame] = useState<LocalGame | null>(null)
-  const [myPlayerId, setMyPlayerId] = useState('')
+  const [pendingRoomId] = useState(() => localStorage.getItem(ONLINE_ROOM_KEY))
+  const [initialLocalGame] = useState(() => pendingRoomId ? null : readLocalGame())
+  const [screen, setScreen] = useState<Screen>(initialLocalGame ? 'game' : 'menu')
+  const [game, setGame] = useState<LocalGame | null>(initialLocalGame)
+  const [myPlayerId, setMyPlayerId] = useState(initialLocalGame?.players[0]?.id ?? '')
   const [nickname, setNickname] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [selected, setSelected] = useState<SelectedCard>(null)
@@ -120,8 +123,10 @@ function App() {
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null)
   const [isDragOverTable, setIsDragOverTable] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState(() => pendingRoomId
+    ? 'Restauration de la salle en ligne…'
+    : initialLocalGame ? 'Partie locale restaurée après rechargement.' : '')
+  const [busy, setBusy] = useState(Boolean(pendingRoomId))
 
   const me = game?.players.find((player) => player.id === myPlayerId) ?? null
   const onlineReady = isSupabaseConfigured()
@@ -130,6 +135,31 @@ function App() {
     if (!game || game.online) return
     localStorage.setItem(LOCAL_GAME_KEY, JSON.stringify(game))
   }, [game])
+
+  useEffect(() => {
+    let active = true
+    if (pendingRoomId) {
+      void getOnlineSnapshot(pendingRoomId)
+        .then((snapshot) => {
+          if (!active) return
+          setGame(fromOnlineSnapshot(snapshot))
+          setMyPlayerId(snapshot.myPlayerId)
+          setScreen('game')
+          setNotice('Salle en ligne restaurée après rechargement.')
+        })
+        .catch((caught: unknown) => {
+          if (active) {
+            setNotice('')
+            setError(`Impossible de restaurer la salle en ligne : ${errorMessage(caught)}`)
+          }
+        })
+        .finally(() => {
+          if (active) setBusy(false)
+        })
+      return () => { active = false }
+    }
+    return () => { active = false }
+  }, [pendingRoomId])
 
   useEffect(() => {
     if (!game?.online) return
@@ -169,6 +199,7 @@ function App() {
       return
     }
     const newGame = createLocalGame(name)
+    localStorage.removeItem(ONLINE_ROOM_KEY)
     setGame(newGame)
     setMyPlayerId(newGame.players[0].id)
     setScreen('game')
@@ -184,6 +215,7 @@ function App() {
     setError('')
     try {
       const snapshot = await createOnlineRoom(name, ACTION_CARDS, EXCUSE_CARDS)
+      localStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
       setGame(fromOnlineSnapshot(snapshot))
       setMyPlayerId(snapshot.myPlayerId)
       setScreen('game')
@@ -204,6 +236,7 @@ function App() {
     setError('')
     try {
       const snapshot = await joinOnlineRoom(code, name)
+      localStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
       setGame(fromOnlineSnapshot(snapshot))
       setMyPlayerId(snapshot.myPlayerId)
       setScreen('game')
@@ -313,6 +346,7 @@ function App() {
         setError(errorMessage(caught))
         return
       }
+      localStorage.removeItem(ONLINE_ROOM_KEY)
     } else {
       localStorage.removeItem(LOCAL_GAME_KEY)
     }
