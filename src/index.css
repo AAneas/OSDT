@@ -1,0 +1,40 @@
+:root {
+  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  color: #eee8d9;
+  background: #10100f;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+
+  --ink: #eee8d9;
+  --muted: #a7a092;
+  --gold: #d6ad69;
+  --red: #aa4d48;
+  --line: rgba(232, 219, 194, 0.13);
+  --panel: rgba(24, 24, 22, 0.95);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  min-width: 360px;
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 10% 3%, rgba(80, 57, 38, .22), transparent 38rem),
+    radial-gradient(ellipse at 89% 19%, rgba(93, 36, 36, .12), transparent 31rem),
+    #10100f;
+}
+
+button, input { font: inherit; }
+button { color: inherit; }
+button:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid #e8c788;
+  outline-offset: 3px;
+}
+::selection { color: #15120f; background: #d6ad69; }
+
+#root { min-height: 100vh; }

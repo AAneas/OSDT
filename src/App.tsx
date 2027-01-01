@@ -1,0 +1,518 @@
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import './App.css'
+import { ACTION_CARDS, EXCUSE_CARDS, type Card, type DeckKind } from './data/cards'
+import { isSupabaseConfigured } from './lib/supabase'
+import {
+  createOnlineRoom,
+  getOnlineSnapshot,
+  joinOnlineRoom,
+  playOnlineCard,
+  drawOnlineCard,
+  discardOnlineCard,
+  leaveOnlineRoom,
+  pingOnlineRoom,
+  renameOnlinePlayer,
+  subscribeToRoom,
+  type OnlineSnapshot,
+} from './lib/online'
+
+type Player = {
+  id: string
+  nickname: string
+  isOverlord: boolean
+  watchCount: number
+  isConnected: boolean
+  actions: string[]
+  excuses: string[]
+}
+
+type PlayedCard = {
+  id: string
+  playerId: string
+  cardId: string
+  deckKind: DeckKind
+}
+
+type LocalGame = {
+  id: string
+  code: string
+  players: Player[]
+  board: PlayedCard[]
+  actionDeck: string[]
+  excuseDeck: string[]
+  online: boolean
+}
+
+type Screen = 'menu' | 'game'
+type SelectedCard = { playerId: string; cardId: string; deckKind: DeckKind } | null
+
+const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS].map((card) => [card.id, card]))
+const LOCAL_GAME_KEY = 'osdt-freeplay-v1'
+
+function shuffled(ids: string[]) {
+  const result = [...ids]
+  for (let index = result.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1))
+    ;[result[index], result[swap]] = [result[swap], result[index]]
+  }
+  return result
+}
+
+function createLocalGame(nickname: string): LocalGame {
+  const actions = shuffled(ACTION_CARDS.map((card) => card.id))
+  const excuses = shuffled(EXCUSE_CARDS.map((card) => card.id))
+  const player: Player = {
+    id: crypto.randomUUID(),
+    nickname,
+    isOverlord: true,
+    watchCount: 0,
+    isConnected: true,
+    actions: actions.splice(0, 3),
+    excuses: excuses.splice(0, 3),
+  }
+  return {
+    id: crypto.randomUUID(),
+    code: '',
+    players: [player],
+    board: [],
+    actionDeck: actions,
+    excuseDeck: excuses,
+    online: false,
+  }
+}
+
+function fromOnlineSnapshot(snapshot: OnlineSnapshot): LocalGame {
+  return {
+    id: snapshot.roomId,
+    code: snapshot.code,
+    players: snapshot.players.map((player) => ({
+      ...player,
+      actions: player.id === snapshot.myPlayerId ? snapshot.hand.actions : [],
+      excuses: player.id === snapshot.myPlayerId ? snapshot.hand.excuses : [],
+    })),
+    board: snapshot.board,
+    actionDeck: [],
+    excuseDeck: [],
+    online: true,
+  }
+}
+
+function readLocalGame(): LocalGame | null {
+  try {
+    const saved = localStorage.getItem(LOCAL_GAME_KEY)
+    if (!saved) return null
+    const parsed: unknown = JSON.parse(saved)
+    if (typeof parsed !== 'object' || parsed === null || !('players' in parsed)) return null
+    return parsed as LocalGame
+  } catch {
+    return null
+  }
+}
+
+function App() {
+  const [screen, setScreen] = useState<Screen>('menu')
+  const [game, setGame] = useState<LocalGame | null>(null)
+  const [myPlayerId, setMyPlayerId] = useState('')
+  const [nickname, setNickname] = useState('')
+  const [joinCode, setJoinCode] = useState('')
+  const [selected, setSelected] = useState<SelectedCard>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const me = game?.players.find((player) => player.id === myPlayerId) ?? null
+  const onlineReady = isSupabaseConfigured()
+
+  useEffect(() => {
+    if (!game || game.online) return
+    localStorage.setItem(LOCAL_GAME_KEY, JSON.stringify(game))
+  }, [game])
+
+  useEffect(() => {
+    if (!game?.online) return
+    let active = true
+    const refresh = async () => {
+      try {
+        await pingOnlineRoom(game.id)
+        const snapshot = await getOnlineSnapshot(game.id)
+        if (active) {
+          setGame(fromOnlineSnapshot(snapshot))
+          setMyPlayerId(snapshot.myPlayerId)
+        }
+      } catch (caught) {
+        if (active) setError(errorMessage(caught))
+      }
+    }
+    const channel = subscribeToRoom(game.id, () => void refresh())
+    const heartbeat = window.setInterval(() => void refresh(), 30_000)
+    void refresh()
+    return () => {
+      active = false
+      window.clearInterval(heartbeat)
+      void channel.unsubscribe()
+    }
+  }, [game?.id, game?.online])
+
+  const selectedCard = selected ? cardById.get(selected.cardId) : undefined
+  const deckCounts = useMemo(() => ({
+    actions: game?.online ? undefined : game?.actionDeck.length,
+    excuses: game?.online ? undefined : game?.excuseDeck.length,
+  }), [game])
+
+  async function startLocal() {
+    const name = nickname.trim()
+    if (!name) {
+      setError('Choisis un pseudo pour commencer.')
+      return
+    }
+    const newGame = createLocalGame(name)
+    setGame(newGame)
+    setMyPlayerId(newGame.players[0].id)
+    setScreen('game')
+    setError('')
+    setNotice('Partie locale : les autres joueurs ne peuvent pas encore la rejoindre.')
+  }
+
+  async function createRoom() {
+    const name = nickname.trim()
+    if (!name) return setError('Choisis un pseudo avant de créer la partie.')
+    if (!onlineReady) return setError('Le mode en ligne nécessite VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans .env.local.')
+    setBusy(true)
+    setError('')
+    try {
+      const snapshot = await createOnlineRoom(name, ACTION_CARDS, EXCUSE_CARDS)
+      setGame(fromOnlineSnapshot(snapshot))
+      setMyPlayerId(snapshot.myPlayerId)
+      setScreen('game')
+      setNotice('Salle en ligne créée. Partage le code pour inviter les autres joueurs.')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function joinRoom() {
+    const name = nickname.trim()
+    const code = joinCode.trim().toUpperCase()
+    if (!name || !code) return setError('Saisis ton pseudo et le code de la salle.')
+    if (!onlineReady) return setError('Le mode en ligne nécessite la configuration Supabase dans .env.local.')
+    setBusy(true)
+    setError('')
+    try {
+      const snapshot = await joinOnlineRoom(code, name)
+      setGame(fromOnlineSnapshot(snapshot))
+      setMyPlayerId(snapshot.myPlayerId)
+      setScreen('game')
+      setNotice('Tu as rejoint la salle.')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function resumeLocal() {
+    const saved = readLocalGame()
+    if (!saved) return
+    setGame(saved)
+    setMyPlayerId(saved.players[0]?.id ?? '')
+    setScreen('game')
+    setNotice('Partie locale restaurée depuis ce navigateur.')
+    setError('')
+  }
+
+  async function draw(deckKind: DeckKind) {
+    if (!game || !me) return
+    setError('')
+    try {
+      if (game.online) {
+        await drawOnlineCard(game.id, deckKind)
+        setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+      } else {
+        const deck = deckKind === 'action' ? game.actionDeck : game.excuseDeck
+        if (deck.length === 0) return setError('La pioche est vide.')
+        const cardId = deck[0]
+        setGame({
+          ...game,
+          players: game.players.map((player) => player.id !== me.id ? player : {
+            ...player,
+            actions: deckKind === 'action' ? [...player.actions, cardId] : player.actions,
+            excuses: deckKind === 'excuse' ? [...player.excuses, cardId] : player.excuses,
+          }),
+          actionDeck: deckKind === 'action' ? deck.slice(1) : game.actionDeck,
+          excuseDeck: deckKind === 'excuse' ? deck.slice(1) : game.excuseDeck,
+        })
+      }
+      setNotice(`Carte ${deckKind === 'action' ? 'action' : 'excuse'} piochée.`)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
+  }
+
+  async function playOrDiscard(discard: boolean) {
+    if (!game || !selected || selected.playerId !== myPlayerId) return
+    setError('')
+    try {
+      if (game.online) {
+        if (discard) await discardOnlineCard(game.id, selected.cardId)
+        else await playOnlineCard(game.id, selected.cardId, selected.deckKind)
+        setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+      } else {
+        const player = game.players.find((item) => item.id === myPlayerId)
+        if (!player) return
+        const nextPlayers = game.players.map((item) => item.id !== myPlayerId ? item : {
+          ...item,
+          actions: selected.deckKind === 'action' ? item.actions.filter((id) => id !== selected.cardId) : item.actions,
+          excuses: selected.deckKind === 'excuse' ? item.excuses.filter((id) => id !== selected.cardId) : item.excuses,
+        })
+        setGame({
+          ...game,
+          players: nextPlayers,
+          board: discard ? game.board : [
+            ...game.board,
+            { id: crypto.randomUUID(), playerId: myPlayerId, cardId: selected.cardId, deckKind: selected.deckKind },
+          ],
+        })
+      }
+      setSelected(null)
+      setNotice(discard ? 'Carte défaussée.' : 'Carte posée sur le plateau.')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
+  }
+
+  async function leaveGame() {
+    if (!game) return
+    if (game.online) {
+      const confirmed = window.confirm('Quitter la salle et revenir au menu ?')
+      if (!confirmed) return
+      try {
+        await leaveOnlineRoom(game.id)
+      } catch (caught) {
+        setError(errorMessage(caught))
+        return
+      }
+    } else {
+      localStorage.removeItem(LOCAL_GAME_KEY)
+    }
+    setGame(null)
+    setMyPlayerId('')
+    setScreen('menu')
+    setSelected(null)
+    setError('')
+    setNotice('')
+  }
+
+  async function renamePlayer(playerId: string, currentName: string) {
+    if (!game) return
+    const newName = window.prompt('Nouveau pseudo (24 caractères maximum) :', currentName)?.trim()
+    if (!newName || newName === currentName) return
+    if (newName.length > 24) return setError('Le pseudo ne peut pas dépasser 24 caractères.')
+    try {
+      await renameOnlinePlayer(game.id, playerId, newName)
+      setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
+  }
+
+  if (screen === 'game' && game) {
+    return (
+      <main className="game-shell">
+        <header className="topbar">
+          <a className="brand" href="#" onClick={(event) => { event.preventDefault(); void leaveGame() }}>
+            <span className="brand-mark">OS</span>
+            <span>Oui, Seigneur des Ténèbres</span>
+          </a>
+          <div className="topbar-actions">
+            <span className={`connection ${game.online ? 'is-online' : ''}`}>
+              <i />{game.online ? 'En ligne' : 'Local'}
+            </span>
+            {game.code && <button className="invite-code" onClick={() => void copyCode(game.code, setError, setNotice)}>
+              Salle {game.code} <span aria-hidden="true">⧉</span>
+            </button>}
+            <button className="quiet-button" onClick={() => void leaveGame()}>Retour au menu</button>
+          </div>
+        </header>
+
+        <div className="game-layout">
+          <aside className="players-panel panel">
+            <div className="panel-title">
+              <div><span className="eyebrow">LA SALLE</span><h2>Les gobelins</h2></div>
+              <span className="player-count">{game.players.length}</span>
+            </div>
+            <p className="panel-note">En Freeplay, chacun peut piocher et jouer à tout moment.</p>
+            <div className="player-list">
+              {game.players.map((player, index) => (
+                <div className={`player-row ${player.id === myPlayerId ? 'is-you' : ''}`} key={player.id}>
+                  <span className={`avatar avatar-${index % 5}`}>{player.nickname.slice(0, 1).toUpperCase()}</span>
+                  <span className="player-name">{player.nickname}{player.id === myPlayerId && <small>TOI</small>}</span>
+                  {game.online && player.id !== myPlayerId && <button className="rename-button" onClick={() => void renamePlayer(player.id, player.nickname)} aria-label={`Renommer ${player.nickname}`} title="Renommer ce joueur">✎</button>}
+                  <i className={`presence-dot ${player.isConnected ? 'is-connected' : ''}`} title={player.isConnected ? 'En ligne' : 'Hors ligne'} />
+                  <span className="player-role">GOBELIN · SdT</span>
+                </div>
+              ))}
+            </div>
+            {!game.online && game.players.length === 1 && <div className="invite-hint">
+              <span>✦</span><p>Invite tes amis en lançant une salle en ligne depuis le menu.</p>
+            </div>}
+          </aside>
+
+          <section className="table-area">
+            <div className="table-heading">
+              <div><span className="eyebrow">PARTIE LIBRE · AUCUN TOUR IMPOSÉ</span><h1>La table des excuses</h1></div>
+              <span className="table-status"><i /> Partie en cours</span>
+            </div>
+            <div className="play-table">
+              {game.board.length === 0 ? (
+                <div className="empty-table">
+                  <span className="empty-symbol">✧</span>
+                  <h3>La table est encore vierge</h3>
+                  <p>Pose une excuse ou une action pour commencer le récit.</p>
+                </div>
+              ) : (
+                <div className="played-cards" aria-label="Cartes jouées">
+                  {game.board.map((entry, index) => {
+                    const card = cardById.get(entry.cardId)
+                    const owner = game.players.find((player) => player.id === entry.playerId)
+                    if (!card) return null
+                    const previousCard = index > 0 ? cardById.get(game.board[index - 1].cardId) : undefined
+                    const stackOnPrevious = previousCard?.effect === 'main'
+                      || (previousCard?.effect === 'doigt' && card.deckKind === 'excuse')
+                    return <CardTile key={entry.id} card={card} subtitle={owner?.nickname ?? 'Gobelin'} compact index={index} stackOnPrevious={stackOnPrevious} />
+                  })}
+                </div>
+              )}
+              <div className="table-caption"><span>LE RÉCIT SE CONSTRUIT ICI</span><span>{game.board.length} CARTE{game.board.length === 1 ? '' : 'S'} JOUÉE{game.board.length === 1 ? '' : 'S'}</span></div>
+            </div>
+
+            <section className="hand-section">
+              <div className="hand-heading">
+                <div><span className="eyebrow">TES CARTES</span><h2>Ta main <span>{(me?.actions.length ?? 0) + (me?.excuses.length ?? 0)}</span></h2></div>
+                <div className="draw-actions">
+                  <button className="draw-button action-draw" onClick={() => void draw('action')} disabled={busy || (deckCounts.actions === 0)}>
+                    <span>＋</span> Piocher action{deckCounts.actions !== undefined && <small>{deckCounts.actions}</small>}
+                  </button>
+                  <button className="draw-button excuse-draw" onClick={() => void draw('excuse')} disabled={busy || (deckCounts.excuses === 0)}>
+                    <span>＋</span> Piocher excuse{deckCounts.excuses !== undefined && <small>{deckCounts.excuses}</small>}
+                  </button>
+                </div>
+              </div>
+              <div className="hand-cards">
+                {(me?.actions ?? []).map((id) => {
+                  const card = cardById.get(id)
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'action' })} /> : null
+                })}
+                {(me?.excuses ?? []).map((id) => {
+                  const card = cardById.get(id)
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'excuse' })} /> : null
+                })}
+                {(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) === 0 && <p className="no-cards">Ta main est vide. Pioche une carte pour continuer.</p>}
+              </div>
+              <div className="hand-footer">
+                <span>Choisis une carte pour la poser ou la défausser.</span>
+                {selectedCard && <div className="selected-actions">
+                  <span className="selected-name">{selectedCard.title}</span>
+                  <button className="discard-button" onClick={() => void playOrDiscard(true)}>Défausser</button>
+                  <button className="play-button" onClick={() => void playOrDiscard(false)}>Poser sur la table <span>↗</span></button>
+                </div>}
+              </div>
+            </section>
+          </section>
+        </div>
+        {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role={error ? 'alert' : 'status'}>
+          <span>{error ? '!' : '✦'}</span>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Fermer">×</button>
+        </div>}
+      </main>
+    )
+  }
+
+  return (
+    <main className="landing">
+      <div className="landing-grain" />
+      <header className="topbar landing-nav">
+        <a className="brand" href="#"><span className="brand-mark">OS</span><span>Oui, Seigneur des Ténèbres</span></a>
+        <span className="version-pill">VERSION MINIMALE · FREEPLAY</span>
+      </header>
+      <section className="welcome">
+        <div className="welcome-copy">
+          <span className="eyebrow">UN JEU D’HISTOIRES ET DE MAUVAISES EXCUSES</span>
+          <h1>La mission a échoué.<br /><em>Qui va payer ?</em></h1>
+          <p>Racontez votre mésaventure carte après carte. Accusez-vous, improvisez — ici, personne n’attend son tour.</p>
+          <div className="feature-tags"><span>✦ Jeu libre</span><span>♟ En ligne ou local</span><span>☠ Zéro règle imposée</span></div>
+        </div>
+        <div className="welcome-art" aria-hidden="true">
+          <div className="moon" />
+          <div className="art-card art-card-back"><span>☠</span><small>EXCUSE</small></div>
+          <div className="art-card art-card-front"><span>♜</span><small>QUI EST<br />RESPONSABLE ?</small></div>
+          <span className="spark spark-one">✦</span><span className="spark spark-two">✧</span>
+          <div className="art-caption">RIGOR MORTIS<br /><small>SEIGNEUR DES TÉNÈBRES</small></div>
+        </div>
+      </section>
+      <section className="start-card">
+        <div className="start-intro">
+          <span className="eyebrow">QUE LE RÉCIT COMMENCE</span>
+          <h2>Installez-vous à la table</h2>
+          <p>Choisissez un pseudo puis créez une salle ou rejoignez vos compagnons.</p>
+        </div>
+        <label className="field-label" htmlFor="nickname">TON PSEUDO</label>
+        <input id="nickname" className="text-input" value={nickname} maxLength={24} placeholder="Ex. Gobelin numéro 4" onChange={(event) => setNickname(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !joinCode) void startLocal() }} />
+        <div className="start-actions">
+          <button className="primary-button" disabled={busy} onClick={() => void createRoom()}><span>✦</span> Créer une salle en ligne</button>
+          <div className="or-divider"><span>OU</span></div>
+          <div className="join-row">
+            <input className="text-input code-input" maxLength={10} placeholder="CODE DE SALLE" value={joinCode} onChange={(event) => setJoinCode(event.target.value.toUpperCase())} aria-label="Code de salle" onKeyDown={(event) => { if (event.key === 'Enter') void joinRoom() }} />
+            <button className="secondary-button" disabled={busy} onClick={() => void joinRoom()}>Rejoindre <span>→</span></button>
+          </div>
+          <button className="local-button" disabled={busy} onClick={() => void startLocal()}>Jouer en local sur cet appareil <span>↗</span></button>
+          {readLocalGame() && <button className="resume-button" onClick={resumeLocal}>Reprendre ma partie locale</button>}
+        </div>
+        <div className="online-note"><i className={onlineReady ? 'online-ready' : ''} />{onlineReady ? 'Connexion en ligne configurée' : 'Le jeu local est prêt. Pour jouer en ligne, configure Supabase (voir README).'}</div>
+      </section>
+      <footer className="landing-footer"><span>UNE HISTOIRE DE GOBELINS, DE CARTES ET DE MAUVAISES EXCUSES</span><span>© OSDT · FREEPLAY</span></footer>
+      {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role={error ? 'alert' : 'status'}>
+        <span>{error ? '!' : '✦'}</span>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Fermer">×</button>
+      </div>}
+    </main>
+  )
+}
+
+function CardTile({ card, subtitle, selected, compact = false, index = 0, stackOnPrevious = false, onClick }: {
+  card: Card
+  subtitle?: string
+  selected?: boolean
+  compact?: boolean
+  index?: number
+  stackOnPrevious?: boolean
+  onClick?: () => void
+}) {
+  const contents = (
+    <>
+      <span className="card-sigil">{card.deckKind === 'action' ? card.symbol : card.symbol}</span>
+      <span className="card-type">{card.deckKind === 'action' ? 'ACTION' : card.type.toUpperCase()}</span>
+      <span className="card-title">{card.title}</span>
+      <span className="card-description">{card.description}</span>
+      <span className="card-card-footer">{subtitle ?? (card.deckKind === 'action' ? 'CARTE ACTION' : 'CARTE EXCUSE')}</span>
+    </>
+  )
+  const classes = `playing-card ${card.deckKind === 'action' ? 'card-action' : 'card-excuse'} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${selected ? 'is-selected' : ''}`
+  if (onClick) return <button className={classes} onClick={onClick} aria-pressed={selected}>{contents}</button>
+  return <article className={classes} style={{ '--card-index': index } as CSSProperties}>{contents}</article>
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'Une erreur inattendue est survenue.'
+}
+
+async function copyCode(code: string, setError: (message: string) => void, setNotice: (message: string) => void) {
+  try {
+    await navigator.clipboard.writeText(code)
+    setNotice('Code de salle copié.')
+    setError('')
+  } catch {
+    setError(`Code de salle : ${code}`)
+  }
+}
+
+export default App
