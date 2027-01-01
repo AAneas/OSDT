@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
 import './App.css'
 import { ACTION_CARDS, EXCUSE_CARDS, type Card, type DeckKind } from './data/cards'
 import { isSupabaseConfigured } from './lib/supabase'
@@ -116,6 +116,9 @@ function App() {
   const [nickname, setNickname] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [selected, setSelected] = useState<SelectedCard>(null)
+  const [roomPanelOpen, setRoomPanelOpen] = useState(false)
+  const [draggingCardId, setDraggingCardId] = useState<string | null>(null)
+  const [isDragOverTable, setIsDragOverTable] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -250,28 +253,28 @@ function App() {
     }
   }
 
-  async function playOrDiscard(discard: boolean) {
-    if (!game || !selected || selected.playerId !== myPlayerId) return
+  async function playOrDiscard(discard: boolean, cardToPlay = selected) {
+    if (!game || !cardToPlay || cardToPlay.playerId !== myPlayerId) return
     setError('')
     try {
       if (game.online) {
-        if (discard) await discardOnlineCard(game.id, selected.cardId)
-        else await playOnlineCard(game.id, selected.cardId, selected.deckKind)
+        if (discard) await discardOnlineCard(game.id, cardToPlay.cardId)
+        else await playOnlineCard(game.id, cardToPlay.cardId, cardToPlay.deckKind)
         setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
       } else {
         const player = game.players.find((item) => item.id === myPlayerId)
         if (!player) return
         const nextPlayers = game.players.map((item) => item.id !== myPlayerId ? item : {
           ...item,
-          actions: selected.deckKind === 'action' ? item.actions.filter((id) => id !== selected.cardId) : item.actions,
-          excuses: selected.deckKind === 'excuse' ? item.excuses.filter((id) => id !== selected.cardId) : item.excuses,
+          actions: cardToPlay.deckKind === 'action' ? item.actions.filter((id) => id !== cardToPlay.cardId) : item.actions,
+          excuses: cardToPlay.deckKind === 'excuse' ? item.excuses.filter((id) => id !== cardToPlay.cardId) : item.excuses,
         })
         setGame({
           ...game,
           players: nextPlayers,
           board: discard ? game.board : [
             ...game.board,
-            { id: crypto.randomUUID(), playerId: myPlayerId, cardId: selected.cardId, deckKind: selected.deckKind },
+            { id: crypto.randomUUID(), playerId: myPlayerId, cardId: cardToPlay.cardId, deckKind: cardToPlay.deckKind },
           ],
         })
       }
@@ -280,6 +283,23 @@ function App() {
     } catch (caught) {
       setError(errorMessage(caught))
     }
+  }
+
+  function dragCard(event: DragEvent<HTMLButtonElement>, cardId: string) {
+    event.dataTransfer.setData('text/plain', cardId)
+    event.dataTransfer.effectAllowed = 'move'
+    setDraggingCardId(cardId)
+  }
+
+  function dropCard(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setIsDragOverTable(false)
+    setDraggingCardId(null)
+    const cardId = event.dataTransfer.getData('text/plain')
+    if (!me || !cardId) return
+    const deckKind = me.actions.includes(cardId) ? 'action' : me.excuses.includes(cardId) ? 'excuse' : null
+    if (!deckKind) return
+    void playOrDiscard(false, { playerId: myPlayerId, cardId, deckKind })
   }
 
   async function leaveGame() {
@@ -336,11 +356,20 @@ function App() {
           </div>
         </header>
 
-        <div className="game-layout">
-          <aside className="players-panel panel">
+        <div className={`game-layout ${roomPanelOpen ? 'room-open' : 'room-collapsed'}`}>
+          <aside className={`players-panel panel ${roomPanelOpen ? '' : 'is-collapsed'}`}>
+            {!roomPanelOpen ? (
+              <button className="room-toggle room-toggle-collapsed" onClick={() => setRoomPanelOpen(true)} aria-label={`Déplier la salle, ${game.players.length} joueurs`} aria-expanded={false}>
+                <span aria-hidden="true">‹</span><span>La salle</span><span className="player-count">{game.players.length}</span>
+              </button>
+            ) : (
+            <>
             <div className="panel-title">
               <div><span className="eyebrow">LA SALLE</span><h2>Les gobelins</h2></div>
-              <span className="player-count">{game.players.length}</span>
+              <div className="panel-actions">
+                <span className="player-count">{game.players.length}</span>
+                <button className="room-toggle" onClick={() => setRoomPanelOpen(false)} aria-label="Replier la salle" aria-expanded={true}>‹</button>
+              </div>
             </div>
             <p className="panel-note">En Freeplay, chacun peut piocher et jouer à tout moment.</p>
             <div className="player-list">
@@ -357,6 +386,8 @@ function App() {
             {!game.online && game.players.length === 1 && <div className="invite-hint">
               <span>✦</span><p>Invite tes amis en lançant une salle en ligne depuis le menu.</p>
             </div>}
+            </>
+            )}
           </aside>
 
           <section className="table-area">
@@ -364,7 +395,12 @@ function App() {
               <div><span className="eyebrow">PARTIE LIBRE · AUCUN TOUR IMPOSÉ</span><h1>La table des excuses</h1></div>
               <span className="table-status"><i /> Partie en cours</span>
             </div>
-            <div className="play-table">
+            <div
+              className={`play-table ${isDragOverTable ? 'is-drop-target' : ''}`}
+              onDragOver={(event) => { event.preventDefault(); setIsDragOverTable(true) }}
+              onDragLeave={() => setIsDragOverTable(false)}
+              onDrop={dropCard}
+            >
               {game.board.length === 0 ? (
                 <div className="empty-table">
                   <span className="empty-symbol">✧</span>
@@ -402,16 +438,16 @@ function App() {
               <div className="hand-cards">
                 {(me?.actions ?? []).map((id) => {
                   const card = cardById.get(id)
-                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'action' })} /> : null
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'action' })} /> : null
                 })}
                 {(me?.excuses ?? []).map((id) => {
                   const card = cardById.get(id)
-                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'excuse' })} /> : null
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'excuse' })} /> : null
                 })}
                 {(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) === 0 && <p className="no-cards">Ta main est vide. Pioche une carte pour continuer.</p>}
               </div>
               <div className="hand-footer">
-                <span>Choisis une carte pour la poser ou la défausser.</span>
+                <span>Choisis une carte ou glisse-la sur le tapis pour la poser.</span>
                 {selectedCard && <div className="selected-actions">
                   <span className="selected-name">{selectedCard.title}</span>
                   <button className="discard-button" onClick={() => void playOrDiscard(true)}>Défausser</button>
@@ -478,14 +514,17 @@ function App() {
   )
 }
 
-function CardTile({ card, subtitle, selected, compact = false, index = 0, stackOnPrevious = false, onClick }: {
+function CardTile({ card, subtitle, selected, dragging = false, compact = false, index = 0, stackOnPrevious = false, onClick, onDragStart, onDragEnd }: {
   card: Card
   subtitle?: string
   selected?: boolean
+  dragging?: boolean
   compact?: boolean
   index?: number
   stackOnPrevious?: boolean
   onClick?: () => void
+  onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
+  onDragEnd?: () => void
 }) {
   const contents = (
     <>
@@ -496,8 +535,8 @@ function CardTile({ card, subtitle, selected, compact = false, index = 0, stackO
       <span className="card-card-footer">{subtitle ?? (card.deckKind === 'action' ? 'CARTE ACTION' : 'CARTE EXCUSE')}</span>
     </>
   )
-  const classes = `playing-card ${card.deckKind === 'action' ? 'card-action' : 'card-excuse'} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${selected ? 'is-selected' : ''}`
-  if (onClick) return <button className={classes} onClick={onClick} aria-pressed={selected}>{contents}</button>
+  const classes = `playing-card ${card.deckKind === 'action' ? 'card-action' : 'card-excuse'} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${selected ? 'is-selected' : ''} ${dragging ? 'is-dragging' : ''}`
+  if (onClick) return <button className={classes} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd} draggable aria-pressed={selected}>{contents}</button>
   return <article className={classes} style={{ '--card-index': index } as CSSProperties}>{contents}</article>
 }
 
