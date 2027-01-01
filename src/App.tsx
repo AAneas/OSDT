@@ -827,21 +827,6 @@ function App() {
         <span className="version-pill">VERSION MINIMALE · FREEPLAY</span>
         <SuggestionWidget nickname={nickname.trim() || null} roomId={null} onlineReady={onlineReady} />
       </header>
-      <section className="welcome">
-        <div className="welcome-copy">
-          <span className="eyebrow">UN JEU D’HISTOIRES ET DE MAUVAISES EXCUSES</span>
-          <h1>La mission a échoué.<br /><em>Qui va payer ?</em></h1>
-          <p>Racontez votre mésaventure carte après carte. Accusez-vous, improvisez — ici, personne n’attend son tour.</p>
-          <div className="feature-tags"><span>✦ Jeu libre</span><span>♟ En ligne ou local</span><span>☠ Zéro règle imposée</span></div>
-        </div>
-        <div className="welcome-art" aria-hidden="true">
-          <div className="moon" />
-          <div className="art-card art-card-back"><span>☠</span><small>EXCUSE</small></div>
-          <div className="art-card art-card-front"><span>♜</span><small>QUI EST<br />RESPONSABLE ?</small></div>
-          <span className="spark spark-one">✦</span><span className="spark spark-two">✧</span>
-          <div className="art-caption">RIGOR MORTIS<br /><small>SEIGNEUR DES TÉNÈBRES</small></div>
-        </div>
-      </section>
       <section className="start-card">
         <div className="start-intro">
           <span className="eyebrow">QUE LE RÉCIT COMMENCE</span>
