@@ -29,6 +29,7 @@ export const STARE_CARDS: Card[] = (['green', 'red'] as const).flatMap((sourceDe
       type: 'special',
       deckKind: 'stare',
       sourceDeck,
+      level,
       imageId,
       symbol: '☠',
     }

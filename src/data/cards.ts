@@ -14,6 +14,7 @@ export type Card = {
   deckKind: DeckKind
   sourceDeck: 'demo' | 'red' | 'green'
   hasSkulls?: boolean
+  level?: number
   effect?: 'main' | 'mains' | 'doigt' | 'pouce' | 'main-doigt'
   imageId?: string
   imageUrl?: string

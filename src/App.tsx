@@ -11,6 +11,7 @@ import {
   discardOnlineCard,
   leaveOnlineRoom,
   pingOnlineRoom,
+  changeOnlineOverlord,
   renameOnlinePlayer,
   subscribeToRoom,
   type OnlineSnapshot,
@@ -157,6 +158,7 @@ function App() {
   const [includeGreenSpecialActions, setIncludeGreenSpecialActions] = useState(false)
   const [selected, setSelected] = useState<SelectedCard>(null)
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null)
+  const [pinnedCardId, setPinnedCardId] = useState<string | null>(null)
   const [expandedCard, setExpandedCard] = useState<Card | null>(null)
   const [stareTargetId, setStareTargetId] = useState('')
   const [cardTextSize, setCardTextSize] = useState(() => {
@@ -164,6 +166,7 @@ function App() {
     return Number.isInteger(saved) && saved >= 12 && saved <= 24 ? saved : 16
   })
   const [roomPanelOpen, setRoomPanelOpen] = useState(false)
+  const [roomPanelFoldedUp, setRoomPanelFoldedUp] = useState(false)
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null)
   const [isDragOverTable, setIsDragOverTable] = useState(false)
   const [error, setError] = useState('')
@@ -192,7 +195,12 @@ function App() {
   const greenActionCount = ACTION_CARDS.filter((card) => card.sourceDeck === 'green'
     && (includeGreenSpecialActions || !['mains', 'pouce'].includes(card.effect ?? ''))).length
   const targetPlayers = useMemo(() => game?.players.filter((player) => !player.isOverlord) ?? [], [game?.players])
-  const activeStareTargetId = targetPlayers.find((player) => player.id === stareTargetId)?.id ?? targetPlayers[0]?.id ?? ''
+  const eligibleStareTargets = useMemo(() => targetPlayers.filter((player) => player.watchCount < 3), [targetPlayers])
+  const activeStareTargetId = eligibleStareTargets.find((player) => player.id === stareTargetId)?.id ?? eligibleStareTargets[0]?.id ?? ''
+  const activeStareTarget = eligibleStareTargets.find((player) => player.id === activeStareTargetId) ?? null
+  const availableStareCards = me?.isOverlord && activeStareTarget
+    ? me.stares.map((id) => cardById.get(id)).filter((card): card is Card => Boolean(card && card.level === activeStareTarget.watchCount + 1))
+    : []
 
   useEffect(() => {
     if (!game || game.online) return
@@ -262,8 +270,16 @@ function App() {
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [expandedCard])
 
-  const selectedCard = selected ? cardById.get(selected.cardId) : undefined
-  const previewCard = hoveredCardId ? cardById.get(hoveredCardId) ?? selectedCard : selectedCard
+  const selectedCard = selected?.playerId === myPlayerId && (
+    selected.deckKind === 'action' ? me?.actions.includes(selected.cardId)
+      : selected.deckKind === 'excuse' ? me?.excuses.includes(selected.cardId)
+        : availableStareCards.some((card) => card.id === selected.cardId)
+  )
+    ? cardById.get(selected.cardId)
+    : undefined
+  const previewCard = (hoveredCardId ? cardById.get(hoveredCardId) : undefined)
+    ?? (pinnedCardId ? cardById.get(pinnedCardId) : undefined)
+    ?? selectedCard
   const deckCounts = useMemo(() => ({
     actions: game?.online ? undefined : game?.actionDeck.length,
     excuses: game?.online ? undefined : game?.excuseDeck.length,
@@ -370,10 +386,21 @@ function App() {
     }
   }
 
+  function selectHandCard(cardId: string, deckKind: DeckKind) {
+    setHoveredCardId(cardId)
+    setPinnedCardId(null)
+    setSelected({ playerId: myPlayerId, cardId, deckKind })
+    setRoomPanelOpen(false)
+    setRoomPanelFoldedUp(true)
+  }
+
   async function playOrDiscard(discard: boolean, cardToPlay = selected) {
     if (!game || !cardToPlay || cardToPlay.playerId !== myPlayerId) return
     if (cardToPlay.deckKind === 'stare' && discard) return setError('Un Regard qui tue doit être attribué à un gobelin.')
     if (cardToPlay.deckKind === 'stare' && !activeStareTargetId) return setError('Aucun gobelin ne peut recevoir ce Regard qui tue.')
+    if (cardToPlay.deckKind === 'stare' && (!activeStareTarget || cardById.get(cardToPlay.cardId)?.level !== activeStareTarget.watchCount + 1)) {
+      return setError('Ce gobelin ne peut recevoir que le niveau suivant de Regard qui tue.')
+    }
     setError('')
     try {
       if (game.online) {
@@ -387,11 +414,13 @@ function App() {
           ...item,
           actions: cardToPlay.deckKind === 'action' ? item.actions.filter((id) => id !== cardToPlay.cardId) : item.actions,
           excuses: cardToPlay.deckKind === 'excuse' ? item.excuses.filter((id) => id !== cardToPlay.cardId) : item.excuses,
-          stares: cardToPlay.deckKind === 'stare' ? item.stares.filter((id) => id !== cardToPlay.cardId) : item.stares,
+          stares: item.stares,
         })
         setGame({
           ...game,
-          players: nextPlayers,
+          players: nextPlayers.map((player) => player.id === activeStareTargetId && cardToPlay.deckKind === 'stare'
+            ? { ...player, watchCount: player.watchCount + 1 }
+            : player),
           board: discard ? game.board : [
             ...game.board,
             { id: crypto.randomUUID(), playerId: myPlayerId, cardId: cardToPlay.cardId, deckKind: cardToPlay.deckKind, targetPlayerId: cardToPlay.deckKind === 'stare' ? activeStareTargetId : null },
@@ -400,6 +429,7 @@ function App() {
       }
       setSelected(null)
       setHoveredCardId(null)
+      setPinnedCardId(null)
       const recipient = game.players.find((player) => player.id === activeStareTargetId)
       setNotice(discard ? 'Carte défaussée.' : cardToPlay.deckKind === 'stare'
         ? `Regard qui tue attribué à ${recipient?.nickname ?? 'un gobelin'}.`
@@ -413,6 +443,14 @@ function App() {
     event.dataTransfer.setData('text/plain', cardId)
     event.dataTransfer.effectAllowed = 'move'
     setDraggingCardId(cardId)
+  }
+
+  function selectBoardCard(cardId: string) {
+    setSelected(null)
+    setHoveredCardId(null)
+    setPinnedCardId(cardId)
+    setRoomPanelOpen(false)
+    setRoomPanelFoldedUp(true)
   }
 
   function dropCard(event: DragEvent<HTMLDivElement>) {
@@ -463,6 +501,23 @@ function App() {
     }
   }
 
+  async function promotePlayer(playerId: string) {
+    if (!game?.online || !me?.isOverlord || playerId === myPlayerId) return
+    setBusy(true)
+    setError('')
+    try {
+      await changeOnlineOverlord(game.id, playerId)
+      setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+      setSelected(null)
+      setPinnedCardId(null)
+      setNotice('Le rôle de Seigneur des Ténèbres a été transmis.')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (screen === 'game' && game) {
     return (
       <main className="game-shell">
@@ -475,6 +530,9 @@ function App() {
             <span className={`connection ${game.online ? 'is-online' : ''}`}>
               <i />{game.online ? 'En ligne' : 'Local'}
             </span>
+            {me && !me.isOverlord && <span className="watch-status" aria-label={`${me.watchCount} regard${me.watchCount === 1 ? '' : 's'} reçu${me.watchCount === 1 ? '' : 's'} sur trois`}>
+              REGARDS <strong>{me.watchCount}/3</strong>
+            </span>}
             {game.code && <button className="invite-code" onClick={() => void copyCode(game.code, setError, setNotice)}>
               Salle {game.code} <span aria-hidden="true">⧉</span>
             </button>}
@@ -482,12 +540,16 @@ function App() {
           </div>
         </header>
 
-        <div className={`game-layout ${roomPanelOpen ? 'room-open' : 'room-collapsed'}`}>
+        <div className={`game-layout ${roomPanelOpen ? 'room-open' : roomPanelFoldedUp ? 'room-folded-up' : 'room-collapsed'}`}>
           <div className="room-column">
           <aside className={`players-panel panel ${roomPanelOpen ? '' : 'is-collapsed'}`}>
-            {!roomPanelOpen ? (
+            {!roomPanelOpen && !roomPanelFoldedUp ? (
               <button className="room-toggle room-toggle-collapsed" onClick={() => setRoomPanelOpen(true)} aria-label={`Déplier la salle, ${game.players.length} joueurs`} aria-expanded={false}>
                 <span aria-hidden="true">‹</span><span>La salle</span><span className="player-count">{game.players.length}</span>
+              </button>
+            ) : !roomPanelOpen ? (
+              <button className="room-toggle room-toggle-collapsed room-toggle-folded" onClick={() => { setRoomPanelOpen(true); setRoomPanelFoldedUp(false) }} aria-label={`Déplier la salle, ${game.players.length} joueurs`} aria-expanded={false}>
+                <span aria-hidden="true">⌄</span><span>La salle</span><span className="player-count">{game.players.length}</span>
               </button>
             ) : (
             <>
@@ -495,20 +557,34 @@ function App() {
               <div><span className="eyebrow">LA SALLE</span><h2>Les gobelins</h2></div>
               <div className="panel-actions">
                 <span className="player-count">{game.players.length}</span>
-                <button className="room-toggle" onClick={() => setRoomPanelOpen(false)} aria-label="Replier la salle" aria-expanded={true}>‹</button>
+                <button className="room-toggle" onClick={() => { setRoomPanelOpen(false); setRoomPanelFoldedUp(false) }} aria-label="Replier la salle sur le côté" title="Replier sur le côté" aria-expanded={true}>‹</button>
+                <button className="room-toggle" onClick={() => { setRoomPanelOpen(false); setRoomPanelFoldedUp(true) }} aria-label="Replier la salle vers le haut" title="Replier vers le haut" aria-expanded={true}>⌃</button>
               </div>
             </div>
-            <p className="panel-note">Les gobelins piochent librement ; le Seigneur des Ténèbres attribue les regards.</p>
+            <p className="panel-note">{me?.isOverlord && game.online
+              ? 'Clique sur un gobelin pour lui transmettre le rôle du Seigneur des Ténèbres.'
+              : 'Les gobelins piochent librement ; le Seigneur des Ténèbres attribue les regards.'}</p>
             <div className="player-list">
-              {game.players.map((player, index) => (
-                <div className={`player-row ${player.id === myPlayerId ? 'is-you' : ''}`} key={player.id}>
-                  <span className={`avatar avatar-${index % 5}`}>{player.nickname.slice(0, 1).toUpperCase()}</span>
-                  <span className="player-name">{player.nickname}{player.id === myPlayerId && <small>TOI</small>}</span>
+              {game.players.map((player, index) => {
+                const canPromote = Boolean(game.online && me?.isOverlord && player.id !== myPlayerId)
+                return <div className="player-row-wrap" key={player.id}>
+                  <button
+                    type="button"
+                    className={`player-row ${player.id === myPlayerId ? 'is-you' : ''} ${canPromote ? 'is-promotable' : ''}`}
+                    disabled={!canPromote || busy}
+                    aria-label={canPromote ? `Nommer ${player.nickname} Seigneur des Ténèbres` : `${player.nickname}, ${player.isOverlord ? 'Seigneur des Ténèbres' : 'gobelin'}`}
+                    onClick={() => void promotePlayer(player.id)}
+                  >
+                    <span className={`avatar avatar-${index % 5}`}>{player.nickname.slice(0, 1).toUpperCase()}
+                      {player.watchCount > 0 && <span className="watch-badge" aria-label={`${player.watchCount} regard${player.watchCount === 1 ? '' : 's'} reçu${player.watchCount === 1 ? '' : 's'}`}>{player.watchCount}</span>}
+                    </span>
+                    <span className="player-name">{player.nickname}{player.id === myPlayerId && <small>TOI</small>}</span>
+                    <i className={`presence-dot ${player.isConnected ? 'is-connected' : ''}`} title={player.isConnected ? 'En ligne' : 'Hors ligne'} />
+                    <span className="player-role">{player.isOverlord ? 'SEIGNEUR DES TÉNÈBRES' : 'GOBELIN'}</span>
+                  </button>
                   {game.online && player.id !== myPlayerId && <button className="rename-button" onClick={() => void renamePlayer(player.id, player.nickname)} aria-label={`Renommer ${player.nickname}`} title="Renommer ce joueur">✎</button>}
-                  <i className={`presence-dot ${player.isConnected ? 'is-connected' : ''}`} title={player.isConnected ? 'En ligne' : 'Hors ligne'} />
-                  <span className="player-role">{player.isOverlord ? 'SEIGNEUR DES TÉNÈBRES' : 'GOBELIN'}</span>
                 </div>
-              ))}
+              })}
             </div>
             {!game.online && game.players.length === 1 && <div className="invite-hint">
               <span>✦</span><p>Invite tes amis en lançant une salle en ligne depuis le menu.</p>
@@ -516,7 +592,7 @@ function App() {
             </>
             )}
           </aside>
-          {roomPanelOpen && previewCard && <section className="card-preview panel" aria-live="polite">
+          {(roomPanelOpen || roomPanelFoldedUp) && previewCard && <section className="card-preview panel" aria-live="polite">
             <button className="card-preview-image-button" onClick={() => setExpandedCard(previewCard)} aria-label={`Agrandir l’illustration de ${previewCard.title}`}>
               <CardArtwork card={previewCard} className="card-preview-artwork" size="large" />
             </button>
@@ -561,7 +637,7 @@ function App() {
                     const stackOnPrevious = previousCard?.effect === 'main'
                       || (previousCard?.effect === 'doigt' && card.deckKind === 'excuse')
                     return <div className="played-card-wrap" key={entry.id}>
-                      <CardTile card={card} compact index={index} stackOnPrevious={stackOnPrevious} onHoverChange={setHoveredCardId} />
+                      <CardTile card={card} compact index={index} stackOnPrevious={stackOnPrevious} selected={pinnedCardId === card.id} onHoverChange={setHoveredCardId} onClick={() => selectBoardCard(card.id)} />
                       <span className="played-card-owner">{entry.deckKind === 'stare'
                         ? `${owner?.nickname ?? 'Seigneur des Ténèbres'} → ${game.players.find((player) => player.id === entry.targetPlayerId)?.nickname ?? 'Gobelin'}`
                         : owner?.nickname ?? 'Gobelin'}</span>
@@ -574,7 +650,7 @@ function App() {
 
             <section className="hand-section">
               <div className="hand-heading">
-                <div><span className="eyebrow">{me?.isOverlord ? 'TES REGARDS QUI TUENT' : 'TES CARTES'}</span><h2>{me?.isOverlord ? 'Main du Seigneur des Ténèbres' : 'Ta main'} <span>{(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) + (me?.stares.length ?? 0)}</span></h2></div>
+                <div><span className="eyebrow">{me?.isOverlord ? 'TES REGARDS QUI TUENT' : 'TES CARTES'}</span><h2>{me?.isOverlord ? 'Main du Seigneur des Ténèbres' : 'Ta main'} <span>{me?.isOverlord ? '∞' : (me?.actions.length ?? 0) + (me?.excuses.length ?? 0)}</span></h2></div>
                 {me?.isOverlord ? (
                   <span className="overlord-hint">Attribue chaque regard à un gobelin.</span>
                 ) : (
@@ -591,28 +667,37 @@ function App() {
               <div className="hand-cards">
                 {(me?.actions ?? []).map((id) => {
                   const card = cardById.get(id)
-                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => { setHoveredCardId(id); setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'action' }) }} /> : null
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => selectHandCard(id, 'action')} /> : null
                 })}
                 {(me?.excuses ?? []).map((id) => {
                   const card = cardById.get(id)
-                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => { setHoveredCardId(id); setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'excuse' }) }} /> : null
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => selectHandCard(id, 'excuse')} /> : null
                 })}
-                {(me?.stares ?? []).map((id) => {
-                  const card = cardById.get(id)
-                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onClick={() => { setHoveredCardId(id); setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'stare' }) }} /> : null
+                {availableStareCards.map((card) => {
+                  const id = card.id
+                  return <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onClick={() => selectHandCard(id, 'stare')} />
                 })}
-                {(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) + (me?.stares.length ?? 0) === 0 && <p className="no-cards">{me?.isOverlord ? 'Aucun regard à attribuer.' : 'Ta main est vide. Pioche une carte pour continuer.'}</p>}
+                {(me?.isOverlord ? availableStareCards.length === 0 : (me?.actions.length ?? 0) + (me?.excuses.length ?? 0) === 0) && <p className="no-cards">{me?.isOverlord
+                  ? targetPlayers.length === 0 ? 'Aucun gobelin à qui attribuer un regard.' : eligibleStareTargets.length === 0 ? 'Tous les gobelins ont reçu le niveau maximal.' : 'Aucun niveau de regard disponible.'
+                  : 'Ta main est vide. Pioche une carte pour continuer.'}</p>}
               </div>
               <div className="hand-footer">
-                <span>{selectedCard?.deckKind === 'stare' ? 'Choisis le gobelin qui recevra ce regard.' : 'Choisis une carte ou glisse-la sur le tapis pour la poser.'}</span>
-                {selectedCard && <div className="selected-actions">
+                <span>{me?.isOverlord
+                  ? activeStareTarget ? `Prochain niveau pour ${activeStareTarget.nickname} : ${activeStareTarget.watchCount + 1}.` : 'Aucun gobelin ne peut recevoir de regard.'
+                  : 'Choisis une carte ou glisse-la sur le tapis pour la poser.'}</span>
+                {me?.isOverlord ? (
+                  <div className="selected-actions overlord-actions">
+                    <select className="stare-target-select" value={activeStareTargetId} onChange={(event) => { setStareTargetId(event.target.value); setSelected(null); setHoveredCardId(null) }} disabled={eligibleStareTargets.length === 0} aria-label="Gobelin destinataire du Regard qui tue">
+                      {eligibleStareTargets.length === 0 && <option value="" disabled>Aucun niveau disponible</option>}
+                      {targetPlayers.map((player) => <option key={player.id} value={player.id} disabled={player.watchCount >= 3}>
+                        {player.nickname} · {player.watchCount >= 3 ? 'niveau maximal' : `Nv ${player.watchCount + 1} disponible`}
+                      </option>)}
+                    </select>
+                    {selectedCard?.deckKind === 'stare' && <button className="play-button" onClick={() => void playOrDiscard(false)} disabled={!activeStareTargetId}>Attribuer le regard <span>↗</span></button>}
+                  </div>
+                ) : selectedCard && <div className="selected-actions">
                   {selectedCard.deckKind === 'stare' ? (
                     <>
-                      <select className="stare-target-select" value={activeStareTargetId} onChange={(event) => setStareTargetId(event.target.value)} disabled={targetPlayers.length === 0} aria-label="Gobelin destinataire du Regard qui tue">
-                        {targetPlayers.length === 0
-                          ? <option value="">Aucun gobelin disponible</option>
-                          : targetPlayers.map((player) => <option key={player.id} value={player.id}>{player.nickname}</option>)}
-                      </select>
                       <button className="play-button" onClick={() => void playOrDiscard(false)} disabled={!activeStareTargetId}>Attribuer le regard <span>↗</span></button>
                     </>
                   ) : (
@@ -713,8 +798,8 @@ function CardTile({ card, selected, dragging = false, compact = false, index = 0
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
   onDragEnd?: () => void
 }) {
-  const classes = `playing-card card-${card.deckKind} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${selected ? 'is-selected' : ''} ${dragging ? 'is-dragging' : ''}`
-  if (onClick) return <button className={classes} onClick={onClick} onMouseEnter={() => onHoverChange?.(card.id)} onMouseLeave={() => onHoverChange?.(null)} onDragStart={onDragStart} onDragEnd={onDragEnd} draggable={card.deckKind !== 'stare'} aria-label={card.title} aria-pressed={selected}><CardArtwork card={card} className="card-artwork" /></button>
+  const classes = `playing-card card-${card.deckKind} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${onClick ? 'is-interactive' : ''} ${selected ? 'is-selected' : ''} ${dragging ? 'is-dragging' : ''}`
+  if (onClick) return <button className={classes} onClick={onClick} onMouseEnter={() => onHoverChange?.(card.id)} onMouseLeave={() => onHoverChange?.(null)} onDragStart={onDragStart} onDragEnd={onDragEnd} draggable={Boolean(onDragStart) && card.deckKind !== 'stare'} style={{ '--card-index': index } as CSSProperties} aria-label={card.title} aria-pressed={selected}><CardArtwork card={card} className="card-artwork" /></button>
   return <article className={classes} onMouseEnter={() => onHoverChange?.(card.id)} onMouseLeave={() => onHoverChange?.(null)} style={{ '--card-index': index } as CSSProperties} aria-label={card.title}><CardArtwork card={card} className="card-artwork" /></article>
 }
 

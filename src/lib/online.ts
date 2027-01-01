@@ -116,6 +116,15 @@ export async function renameOnlinePlayer(roomId: string, playerId: string, nickn
   if (error) throw error
 }
 
+export async function changeOnlineOverlord(roomId: string, playerId: string) {
+  await ensureAnonymousSession()
+  const { error } = await getSupabase().rpc('freeplay_change_overlord', {
+    p_room_id: roomId,
+    p_target_player_id: playerId,
+  })
+  if (error) throw error
+}
+
 export async function leaveOnlineRoom(roomId: string) {
   await ensureAnonymousSession()
   const { error } = await getSupabase().rpc('freeplay_leave_room', { p_room_id: roomId })
