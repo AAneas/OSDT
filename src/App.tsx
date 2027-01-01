@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
 import './App.css'
 import { ACTION_CARDS, EXCUSE_CARDS, LEGACY_ACTION_CARDS, LEGACY_EXCUSE_CARDS, STARE_CARDS, type Card, type DeckKind } from './data/cards'
-import { isSupabaseConfigured } from './lib/supabase'
+import { isSupabaseConfigured, prepareTabSession } from './lib/supabase'
 import {
   createOnlineRoom,
   getOnlineSnapshot,
@@ -143,7 +143,10 @@ function readLocalGame(): LocalGame | null {
 }
 
 function App() {
-  const [pendingRoomId] = useState(() => localStorage.getItem(ONLINE_ROOM_KEY))
+  const [pendingRoomId] = useState(() => {
+    prepareTabSession(ONLINE_ROOM_KEY)
+    return sessionStorage.getItem(ONLINE_ROOM_KEY)
+  })
   const [initialLocalGame] = useState(() => pendingRoomId ? null : readLocalGame())
   const [screen, setScreen] = useState<Screen>(initialLocalGame ? 'game' : 'menu')
   const [game, setGame] = useState<LocalGame | null>(initialLocalGame)
@@ -277,7 +280,7 @@ function App() {
       return
     }
     const newGame = createLocalGame(name, selectedActionCards, selectedExcuseCards)
-    localStorage.removeItem(ONLINE_ROOM_KEY)
+    sessionStorage.removeItem(ONLINE_ROOM_KEY)
     setGame(newGame)
     setMyPlayerId(newGame.players[0].id)
     setScreen('game')
@@ -294,7 +297,7 @@ function App() {
     setError('')
     try {
       const snapshot = await createOnlineRoom(name, selectedActionCards, selectedExcuseCards, selectedStareCards)
-      localStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
+      sessionStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
       setGame(fromOnlineSnapshot(snapshot))
       setMyPlayerId(snapshot.myPlayerId)
       setScreen('game')
@@ -315,7 +318,7 @@ function App() {
     setError('')
     try {
       const snapshot = await joinOnlineRoom(code, name)
-      localStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
+      sessionStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
       setGame(fromOnlineSnapshot(snapshot))
       setMyPlayerId(snapshot.myPlayerId)
       setScreen('game')
@@ -434,7 +437,7 @@ function App() {
         setError(errorMessage(caught))
         return
       }
-      localStorage.removeItem(ONLINE_ROOM_KEY)
+      sessionStorage.removeItem(ONLINE_ROOM_KEY)
     } else {
       localStorage.removeItem(LOCAL_GAME_KEY)
     }
@@ -688,7 +691,7 @@ function App() {
           <button className="local-button" disabled={busy || selectedActionCards.length < 3 || selectedExcuseCards.length < 3} onClick={() => void startLocal()}>Jouer en local sur cet appareil <span>↗</span></button>
           {readLocalGame() && <button className="resume-button" onClick={resumeLocal}>Reprendre ma partie locale</button>}
         </div>
-        <div className="online-note"><i className={onlineReady ? 'online-ready' : ''} />{onlineReady ? 'Connexion en ligne configurée' : 'Le jeu local est prêt. Pour jouer en ligne, configure Supabase (voir README).'}</div>
+        <div className="online-note"><i className={onlineReady ? 'online-ready' : ''} />{onlineReady ? 'Connexion en ligne configurée · un compte par onglet' : 'Le jeu local est prêt. Pour jouer en ligne, configure Supabase (voir README).'}</div>
       </section>
       <footer className="landing-footer"><span>UNE HISTOIRE DE GOBELINS, DE CARTES ET DE MAUVAISES EXCUSES</span><span>© OSDT · FREEPLAY</span></footer>
       {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role={error ? 'alert' : 'status'}>

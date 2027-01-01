@@ -20,6 +20,8 @@ Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans 
 
 Dans une salle en ligne, son créateur est le Seigneur des Ténèbres : sa main contient uniquement les trois cartes « Regard qui tue » (niveaux 1 à 3), qu’il peut attribuer aux gobelins. Les autres joueurs reçoivent les cartes Action et Excuse. Le mode local démarre comme gobelin pour conserver une main jouable sans autres participants. Les mains en ligne restent privées ; les fonctions RPC contrôlent les rôles, la cible d’un regard et les mouvements de cartes. N’ajoutez jamais une clé `sb_secret_` ou `service_role` dans les variables `VITE_*` : le build les refuse.
 
+La session anonyme Supabase et la salle en cours sont conservées dans le stockage propre à l’onglet. Ouvrir le site dans un nouvel onglet crée donc un autre compte de test, tandis qu’un rechargement du même onglet conserve sa session et sa salle.
+
 ## Vérifications
 
 ```sh
