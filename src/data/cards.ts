@@ -1,7 +1,9 @@
 import { BASE_ACTION_CARDS } from './actionCards'
+import { COMMON_ACTION_CARDS } from './commonActionCards'
 import { BASE_CARDS } from './baseCards'
+import { STARE_CARDS } from './stareCards'
 
-export type DeckKind = 'action' | 'excuse'
+export type DeckKind = 'action' | 'excuse' | 'stare'
 
 export type Card = {
   id: string
@@ -53,5 +55,6 @@ function makeDeckCopies(templates: Card[], copiesPerCard = 4) {
 
 export const LEGACY_ACTION_CARDS = makeDeckCopies(LEGACY_ACTION_TEMPLATES)
 export const LEGACY_EXCUSE_CARDS = makeDeckCopies(LEGACY_EXCUSE_TEMPLATES)
-export const ACTION_CARDS = BASE_ACTION_CARDS
+export const ACTION_CARDS = [...COMMON_ACTION_CARDS, ...BASE_ACTION_CARDS]
 export const EXCUSE_CARDS = BASE_CARDS
+export { STARE_CARDS }

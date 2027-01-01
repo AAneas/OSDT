@@ -7,8 +7,8 @@ export type OnlineSnapshot = {
   code: string
   myPlayerId: string
   players: Array<{ id: string; nickname: string; isOverlord: boolean; watchCount: number; isConnected: boolean }>
-  board: Array<{ id: string; playerId: string; cardId: string; deckKind: DeckKind }>
-  hand: { actions: string[]; excuses: string[] }
+  board: Array<{ id: string; playerId: string; cardId: string; deckKind: DeckKind; targetPlayerId: string | null }>
+  hand: { actions: string[]; excuses: string[]; stares: string[] }
   version: number
 }
 
@@ -17,8 +17,8 @@ type RpcSnapshot = {
   join_code: string
   player_id: string
   players: Array<{ id: string; nickname: string; is_overlord: boolean; watch_count: number; is_connected: boolean }>
-  board: Array<{ id: string; player_id: string; card_id: string; deck_kind: DeckKind }>
-  hand: { actions: string[]; excuses: string[] }
+  board: Array<{ id: string; player_id: string; card_id: string; deck_kind: DeckKind; target_player_id: string | null }>
+  hand: { actions: string[]; excuses: string[]; stares: string[] }
   version: number
 }
 
@@ -39,6 +39,7 @@ function normalizeSnapshot(value: RpcSnapshot): OnlineSnapshot {
       playerId: card.player_id,
       cardId: card.card_id,
       deckKind: card.deck_kind,
+      targetPlayerId: card.target_player_id,
     })),
     hand: value.hand,
     version: value.version,
@@ -52,12 +53,13 @@ async function snapshot(roomId: string) {
   return normalizeSnapshot(data as RpcSnapshot)
 }
 
-export async function createOnlineRoom(nickname: string, actions: Card[], excuses: Card[]) {
+export async function createOnlineRoom(nickname: string, actions: Card[], excuses: Card[], stares: Card[]) {
   await ensureAnonymousSession()
   const { data, error } = await getSupabase().rpc('freeplay_create_room', {
     p_nickname: nickname,
     p_action_cards: actions.map((card) => card.id),
     p_excuse_cards: excuses.map((card) => card.id),
+    p_stare_cards: stares.map((card) => card.id),
   })
   if (error) throw error
   return snapshot(data as string)
@@ -84,12 +86,13 @@ export async function drawOnlineCard(roomId: string, deckKind: DeckKind) {
   if (error) throw error
 }
 
-export async function playOnlineCard(roomId: string, cardId: string, deckKind: DeckKind) {
+export async function playOnlineCard(roomId: string, cardId: string, deckKind: DeckKind, targetPlayerId?: string) {
   await ensureAnonymousSession()
   const { error } = await getSupabase().rpc('freeplay_play_card', {
     p_room_id: roomId,
     p_card_id: cardId,
     p_deck_kind: deckKind,
+    p_target_player_id: targetPlayerId ?? null,
   })
   if (error) throw error
 }

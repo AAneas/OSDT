@@ -9,16 +9,16 @@ npm install
 npm run dev
 ```
 
-Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans le navigateur. À la création, les sets de base rouge et vert (121 cartes d'excuse et 12 cartes Action chacun) sont sélectionnés par défaut ; le choix s'applique aux parties locales comme aux salles en ligne.
+Le bouton « Jouer en local sur cet appareil » lance une salle persistée dans le navigateur. À la création, les sets rouge et vert (121 cartes d'excuse chacun) sont sélectionnés par défaut. Chaque set apporte 25 cartes Action communes et 12 cartes Action propres au set ; les 12 cartes spéciales vertes sont exclues par défaut et peuvent être ajoutées avec la case dédiée.
 
 ## Activer le jeu en ligne
 
 1. Créer un projet Supabase et activer **Anonymous Sign-Ins** dans les paramètres Auth.
-2. Appliquer la migration `supabase/migrations/20270101000000_freeplay.sql` avec la CLI Supabase ou l’éditeur SQL.
+2. Appliquer les migrations `supabase/migrations/20270101000000_freeplay.sql` puis `supabase/migrations/20270102000000_overlord_and_common_cards.sql` avec la CLI Supabase ou l’éditeur SQL.
 3. Copier `.env.example` vers `.env.local` et y renseigner `VITE_SUPABASE_URL` et `VITE_SUPABASE_PUBLISHABLE_KEY` avec une clé `sb_publishable_`.
 4. Redémarrer le serveur de développement ou reconstruire l’application.
 
-Les mains privées ne sont pas incluses dans les tables accessibles aux autres joueurs. Les fonctions RPC valident l’appartenance à la salle et modifient les mains, les pioches et le plateau de manière transactionnelle. N’ajoutez jamais une clé `sb_secret_` ou `service_role` dans les variables `VITE_*` : le build les refuse.
+Dans une salle en ligne, son créateur est le Seigneur des Ténèbres : sa main contient uniquement les trois cartes « Regard qui tue » (niveaux 1 à 3), qu’il peut attribuer aux gobelins. Les autres joueurs reçoivent les cartes Action et Excuse. Le mode local démarre comme gobelin pour conserver une main jouable sans autres participants. Les mains en ligne restent privées ; les fonctions RPC contrôlent les rôles, la cible d’un regard et les mouvements de cartes. N’ajoutez jamais une clé `sb_secret_` ou `service_role` dans les variables `VITE_*` : le build les refuse.
 
 ## Vérifications
 
@@ -35,6 +35,6 @@ Ajouter `VITE_SUPABASE_URL` et `VITE_SUPABASE_PUBLISHABLE_KEY` comme secrets du 
 
 ## Catalogue et illustrations
 
-Les catalogues des cartes se trouvent dans `src/data/baseCards.ts` (excuses) et `src/data/actionCards.ts` (actions). Ils contiennent les cartes des sets rouge et vert avec leurs illustrations Google Drive ; les cartes Action vertes contiennent aussi leur texte officiel. Les illustrations Action rouges fournies ne comportent que le geste et la catégorie, sans texte de règle. `src/data/cards.ts` conserve les anciennes cartes de démonstration uniquement pour restaurer les parties déjà sauvegardées. Les identifiants des cartes doivent rester stables, car ils sont utilisés dans l'état des parties en ligne.
+Les catalogues sont dans `src/data/baseCards.ts` (excuses), `src/data/actionCards.ts` et `src/data/commonActionCards.ts` (actions), et `src/data/stareCards.ts` (regards). Les quantités suivent le document `repartition` du dossier Drive `common` : les 25 cartes Action communes sont ajoutées une fois par set sélectionné. Les 12 cartes vertes « Hors de question ! » et « J’étais le dernier dans la queue » sont optionnelles. Les cartes Action rouges fournies ne comportent que le geste et la catégorie, sans texte de règle. `src/data/cards.ts` conserve les anciennes cartes de démonstration uniquement pour restaurer les parties déjà sauvegardées. Les identifiants des cartes doivent rester stables, car ils sont utilisés dans l'état des parties en ligne.
 
-Les cartes affichent uniquement leur illustration complète, sans recadrage ; survoler ou sélectionner une carte affiche son texte sous le panneau « La salle » lorsqu'il est déplié. Les illustrations sont chargées depuis Google Drive avec une URL de miniature ; les fichiers doivent rester accessibles aux joueurs sans connexion à un compte Google. Les URL d'images ne sont pas stockées dans Supabase : seules les listes d'identifiants de cartes y sont enregistrées.
+Les cartes affichent uniquement leur illustration, sans cadre beige ni recadrage ; les pixels transparents des PNG sont conservés. Survoler ou sélectionner une carte affiche son illustration et son texte sous « La salle » lorsqu'il est déplié. L’illustration peut être agrandie en plein écran, et la taille du texte se règle dans le panneau. Les images (illustrations, cartes Regard et dos de pioche) sont chargées depuis Google Drive ; les fichiers doivent rester accessibles sans connexion Google. Les URL d'images ne sont pas stockées dans Supabase : seules les listes d'identifiants de cartes y sont enregistrées.

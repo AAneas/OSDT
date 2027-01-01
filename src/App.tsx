@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
 import './App.css'
-import { ACTION_CARDS, EXCUSE_CARDS, LEGACY_ACTION_CARDS, LEGACY_EXCUSE_CARDS, type Card, type DeckKind } from './data/cards'
+import { ACTION_CARDS, EXCUSE_CARDS, LEGACY_ACTION_CARDS, LEGACY_EXCUSE_CARDS, STARE_CARDS, type Card, type DeckKind } from './data/cards'
 import { isSupabaseConfigured } from './lib/supabase'
 import {
   createOnlineRoom,
@@ -24,6 +24,7 @@ type Player = {
   isConnected: boolean
   actions: string[]
   excuses: string[]
+  stares: string[]
 }
 
 type PlayedCard = {
@@ -31,6 +32,7 @@ type PlayedCard = {
   playerId: string
   cardId: string
   deckKind: DeckKind
+  targetPlayerId?: string | null
 }
 
 type LocalGame = {
@@ -46,9 +48,12 @@ type LocalGame = {
 type Screen = 'menu' | 'game'
 type SelectedCard = { playerId: string; cardId: string; deckKind: DeckKind } | null
 
-const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS, ...LEGACY_ACTION_CARDS, ...LEGACY_EXCUSE_CARDS].map((card) => [card.id, card]))
+const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS, ...STARE_CARDS, ...LEGACY_ACTION_CARDS, ...LEGACY_EXCUSE_CARDS].map((card) => [card.id, card]))
 const LOCAL_GAME_KEY = 'osdt-freeplay-v1'
 const ONLINE_ROOM_KEY = 'osdt-freeplay-online-room'
+const CARD_TEXT_SIZE_KEY = 'osdt-card-text-size'
+const ACTION_BACK_IMAGE_ID = '1I2VJzRS-gMWDWQoNSDjvXdCxaBco7fqY'
+const EXCUSE_BACK_IMAGE_ID = '10Kf5frXfJh8xoRDGPcBj1AEyuP_yHaEY'
 
 type BaseSetKey = 'red' | 'green'
 
@@ -67,11 +72,12 @@ function createLocalGame(nickname: string, actionCards: Card[], excuseCards: Car
   const player: Player = {
     id: crypto.randomUUID(),
     nickname,
-    isOverlord: true,
+    isOverlord: false,
     watchCount: 0,
     isConnected: true,
     actions: actions.splice(0, 3),
     excuses: excuses.splice(0, 3),
+    stares: [],
   }
   return {
     id: crypto.randomUUID(),
@@ -92,6 +98,7 @@ function fromOnlineSnapshot(snapshot: OnlineSnapshot): LocalGame {
       ...player,
       actions: player.id === snapshot.myPlayerId ? snapshot.hand.actions : [],
       excuses: player.id === snapshot.myPlayerId ? snapshot.hand.excuses : [],
+      stares: player.id === snapshot.myPlayerId ? snapshot.hand.stares : [],
     })),
     board: snapshot.board,
     actionDeck: [],
@@ -105,8 +112,31 @@ function readLocalGame(): LocalGame | null {
     const saved = localStorage.getItem(LOCAL_GAME_KEY)
     if (!saved) return null
     const parsed: unknown = JSON.parse(saved)
-    if (typeof parsed !== 'object' || parsed === null || !('players' in parsed)) return null
-    return parsed as LocalGame
+    if (typeof parsed !== 'object' || parsed === null || !('players' in parsed) || !Array.isArray(parsed.players)) return null
+    const savedGame = parsed as LocalGame
+    const actionDeck = Array.isArray(savedGame.actionDeck) ? [...savedGame.actionDeck] : []
+    const excuseDeck = Array.isArray(savedGame.excuseDeck) ? [...savedGame.excuseDeck] : []
+    const players = savedGame.players.map((player) => {
+      let actions = Array.isArray(player.actions) ? player.actions : []
+      let excuses = Array.isArray(player.excuses) ? player.excuses : []
+      if (player.isOverlord && actions.length === 0 && excuses.length === 0) {
+        actions = actionDeck.splice(0, 3)
+        excuses = excuseDeck.splice(0, 3)
+      }
+      return {
+        ...player,
+        isOverlord: false,
+        actions,
+        excuses,
+        stares: [],
+      }
+    })
+    return {
+      ...savedGame,
+      players,
+      actionDeck,
+      excuseDeck,
+    }
   } catch {
     return null
   }
@@ -121,8 +151,15 @@ function App() {
   const [nickname, setNickname] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [selectedSets, setSelectedSets] = useState<Record<BaseSetKey, boolean>>({ red: true, green: true })
+  const [includeGreenSpecialActions, setIncludeGreenSpecialActions] = useState(false)
   const [selected, setSelected] = useState<SelectedCard>(null)
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null)
+  const [expandedCard, setExpandedCard] = useState<Card | null>(null)
+  const [stareTargetId, setStareTargetId] = useState('')
+  const [cardTextSize, setCardTextSize] = useState(() => {
+    const saved = Number(localStorage.getItem(CARD_TEXT_SIZE_KEY))
+    return Number.isInteger(saved) && saved >= 12 && saved <= 24 ? saved : 16
+  })
   const [roomPanelOpen, setRoomPanelOpen] = useState(false)
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null)
   const [isDragOverTable, setIsDragOverTable] = useState(false)
@@ -135,18 +172,33 @@ function App() {
   const me = game?.players.find((player) => player.id === myPlayerId) ?? null
   const onlineReady = isSupabaseConfigured()
   const selectedActionCards = useMemo(
-    () => ACTION_CARDS.filter((card) => card.sourceDeck !== 'demo' && selectedSets[card.sourceDeck]),
-    [selectedSets],
+    () => ACTION_CARDS.filter((card) => card.sourceDeck !== 'demo'
+      && selectedSets[card.sourceDeck]
+      && (card.sourceDeck !== 'green' || includeGreenSpecialActions || !['mains', 'pouce'].includes(card.effect ?? ''))),
+    [includeGreenSpecialActions, selectedSets],
   )
   const selectedExcuseCards = useMemo(
     () => EXCUSE_CARDS.filter((card) => card.sourceDeck !== 'demo' && selectedSets[card.sourceDeck]),
     [selectedSets],
   )
+  const selectedStareCards = useMemo(() => {
+    const sourceDeck = selectedSets.green ? 'green' : 'red'
+    return STARE_CARDS.filter((card) => card.sourceDeck === sourceDeck)
+  }, [selectedSets])
+  const redActionCount = ACTION_CARDS.filter((card) => card.sourceDeck === 'red').length
+  const greenActionCount = ACTION_CARDS.filter((card) => card.sourceDeck === 'green'
+    && (includeGreenSpecialActions || !['mains', 'pouce'].includes(card.effect ?? ''))).length
+  const targetPlayers = useMemo(() => game?.players.filter((player) => !player.isOverlord) ?? [], [game?.players])
+  const activeStareTargetId = targetPlayers.find((player) => player.id === stareTargetId)?.id ?? targetPlayers[0]?.id ?? ''
 
   useEffect(() => {
     if (!game || game.online) return
     localStorage.setItem(LOCAL_GAME_KEY, JSON.stringify(game))
   }, [game])
+
+  useEffect(() => {
+    localStorage.setItem(CARD_TEXT_SIZE_KEY, String(cardTextSize))
+  }, [cardTextSize])
 
   useEffect(() => {
     let active = true
@@ -198,6 +250,15 @@ function App() {
     }
   }, [game?.id, game?.online])
 
+  useEffect(() => {
+    if (!expandedCard) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpandedCard(null)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [expandedCard])
+
   const selectedCard = selected ? cardById.get(selected.cardId) : undefined
   const previewCard = hoveredCardId ? cardById.get(hoveredCardId) ?? selectedCard : selectedCard
   const deckCounts = useMemo(() => ({
@@ -232,7 +293,7 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const snapshot = await createOnlineRoom(name, selectedActionCards, selectedExcuseCards)
+      const snapshot = await createOnlineRoom(name, selectedActionCards, selectedExcuseCards, selectedStareCards)
       localStorage.setItem(ONLINE_ROOM_KEY, snapshot.roomId)
       setGame(fromOnlineSnapshot(snapshot))
       setMyPlayerId(snapshot.myPlayerId)
@@ -278,6 +339,8 @@ function App() {
 
   async function draw(deckKind: DeckKind) {
     if (!game || !me) return
+    if (me.isOverlord) return setError('Le Seigneur des Ténèbres ne peut pas piocher de cartes Action ou Excuse.')
+    if (deckKind === 'stare') return setError('Les cartes Regard qui tue ne se piochent pas.')
     setError('')
     try {
       if (game.online) {
@@ -306,11 +369,13 @@ function App() {
 
   async function playOrDiscard(discard: boolean, cardToPlay = selected) {
     if (!game || !cardToPlay || cardToPlay.playerId !== myPlayerId) return
+    if (cardToPlay.deckKind === 'stare' && discard) return setError('Un Regard qui tue doit être attribué à un gobelin.')
+    if (cardToPlay.deckKind === 'stare' && !activeStareTargetId) return setError('Aucun gobelin ne peut recevoir ce Regard qui tue.')
     setError('')
     try {
       if (game.online) {
         if (discard) await discardOnlineCard(game.id, cardToPlay.cardId)
-        else await playOnlineCard(game.id, cardToPlay.cardId, cardToPlay.deckKind)
+        else await playOnlineCard(game.id, cardToPlay.cardId, cardToPlay.deckKind, cardToPlay.deckKind === 'stare' ? activeStareTargetId : undefined)
         setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
       } else {
         const player = game.players.find((item) => item.id === myPlayerId)
@@ -319,19 +384,23 @@ function App() {
           ...item,
           actions: cardToPlay.deckKind === 'action' ? item.actions.filter((id) => id !== cardToPlay.cardId) : item.actions,
           excuses: cardToPlay.deckKind === 'excuse' ? item.excuses.filter((id) => id !== cardToPlay.cardId) : item.excuses,
+          stares: cardToPlay.deckKind === 'stare' ? item.stares.filter((id) => id !== cardToPlay.cardId) : item.stares,
         })
         setGame({
           ...game,
           players: nextPlayers,
           board: discard ? game.board : [
             ...game.board,
-            { id: crypto.randomUUID(), playerId: myPlayerId, cardId: cardToPlay.cardId, deckKind: cardToPlay.deckKind },
+            { id: crypto.randomUUID(), playerId: myPlayerId, cardId: cardToPlay.cardId, deckKind: cardToPlay.deckKind, targetPlayerId: cardToPlay.deckKind === 'stare' ? activeStareTargetId : null },
           ],
         })
       }
       setSelected(null)
       setHoveredCardId(null)
-      setNotice(discard ? 'Carte défaussée.' : 'Carte posée sur le plateau.')
+      const recipient = game.players.find((player) => player.id === activeStareTargetId)
+      setNotice(discard ? 'Carte défaussée.' : cardToPlay.deckKind === 'stare'
+        ? `Regard qui tue attribué à ${recipient?.nickname ?? 'un gobelin'}.`
+        : 'Carte posée sur le plateau.')
     } catch (caught) {
       setError(errorMessage(caught))
     }
@@ -426,7 +495,7 @@ function App() {
                 <button className="room-toggle" onClick={() => setRoomPanelOpen(false)} aria-label="Replier la salle" aria-expanded={true}>‹</button>
               </div>
             </div>
-            <p className="panel-note">En Freeplay, chacun peut piocher et jouer à tout moment.</p>
+            <p className="panel-note">Les gobelins piochent librement ; le Seigneur des Ténèbres attribue les regards.</p>
             <div className="player-list">
               {game.players.map((player, index) => (
                 <div className={`player-row ${player.id === myPlayerId ? 'is-you' : ''}`} key={player.id}>
@@ -434,7 +503,7 @@ function App() {
                   <span className="player-name">{player.nickname}{player.id === myPlayerId && <small>TOI</small>}</span>
                   {game.online && player.id !== myPlayerId && <button className="rename-button" onClick={() => void renamePlayer(player.id, player.nickname)} aria-label={`Renommer ${player.nickname}`} title="Renommer ce joueur">✎</button>}
                   <i className={`presence-dot ${player.isConnected ? 'is-connected' : ''}`} title={player.isConnected ? 'En ligne' : 'Hors ligne'} />
-                  <span className="player-role">GOBELIN · SdT</span>
+                  <span className="player-role">{player.isOverlord ? 'SEIGNEUR DES TÉNÈBRES' : 'GOBELIN'}</span>
                 </div>
               ))}
             </div>
@@ -445,13 +514,20 @@ function App() {
             )}
           </aside>
           {roomPanelOpen && previewCard && <section className="card-preview panel" aria-live="polite">
+            <button className="card-preview-image-button" onClick={() => setExpandedCard(previewCard)} aria-label={`Agrandir l’illustration de ${previewCard.title}`}>
+              <CardArtwork card={previewCard} className="card-preview-artwork" size="large" />
+            </button>
             <span className="eyebrow">
-              {previewCard.deckKind === 'action' ? 'ACTION' : previewCard.type.toUpperCase()}
+              {previewCard.deckKind === 'action' ? 'ACTION' : previewCard.deckKind === 'stare' ? 'REGARD QUI TUE' : previewCard.type.toUpperCase()}
               {previewCard.sourceDeck !== 'demo' && ` · SET ${previewCard.sourceDeck === 'red' ? 'ROUGE' : 'VERT'}`}
             </span>
             <h3>{previewCard.title}</h3>
             {previewCard.subtitle && <p className="card-preview-subtitle">{previewCard.subtitle}</p>}
-            <p>{previewCard.description}</p>
+            <label className="card-text-size">
+              <span>Taille du texte <output>{cardTextSize}px</output></span>
+              <input type="range" min="12" max="24" step="1" value={cardTextSize} onChange={(event) => setCardTextSize(Number(event.target.value))} aria-label="Taille du texte de la carte" />
+            </label>
+            <p className="card-preview-copy" style={{ '--card-preview-font-size': `${cardTextSize}px` } as CSSProperties}>{previewCard.description}</p>
           </section>}
           </div>
 
@@ -470,7 +546,7 @@ function App() {
                 <div className="empty-table">
                   <span className="empty-symbol">✧</span>
                   <h3>La table est encore vierge</h3>
-                  <p>Pose une excuse ou une action pour commencer le récit.</p>
+                  <p>Pose une carte ou attribue un regard pour commencer le récit.</p>
                 </div>
               ) : (
                 <div className="played-cards" aria-label="Cartes jouées">
@@ -483,7 +559,9 @@ function App() {
                       || (previousCard?.effect === 'doigt' && card.deckKind === 'excuse')
                     return <div className="played-card-wrap" key={entry.id}>
                       <CardTile card={card} compact index={index} stackOnPrevious={stackOnPrevious} onHoverChange={setHoveredCardId} />
-                      <span className="played-card-owner">{owner?.nickname ?? 'Gobelin'}</span>
+                      <span className="played-card-owner">{entry.deckKind === 'stare'
+                        ? `${owner?.nickname ?? 'Seigneur des Ténèbres'} → ${game.players.find((player) => player.id === entry.targetPlayerId)?.nickname ?? 'Gobelin'}`
+                        : owner?.nickname ?? 'Gobelin'}</span>
                     </div>
                   })}
                 </div>
@@ -493,15 +571,19 @@ function App() {
 
             <section className="hand-section">
               <div className="hand-heading">
-                <div><span className="eyebrow">TES CARTES</span><h2>Ta main <span>{(me?.actions.length ?? 0) + (me?.excuses.length ?? 0)}</span></h2></div>
-                <div className="draw-actions">
-                  <button className="draw-button action-draw" onClick={() => void draw('action')} disabled={busy || (deckCounts.actions === 0)}>
-                    <span>＋</span> Piocher action{deckCounts.actions !== undefined && <small>{deckCounts.actions}</small>}
-                  </button>
-                  <button className="draw-button excuse-draw" onClick={() => void draw('excuse')} disabled={busy || (deckCounts.excuses === 0)}>
-                    <span>＋</span> Piocher excuse{deckCounts.excuses !== undefined && <small>{deckCounts.excuses}</small>}
-                  </button>
-                </div>
+                <div><span className="eyebrow">{me?.isOverlord ? 'TES REGARDS QUI TUENT' : 'TES CARTES'}</span><h2>{me?.isOverlord ? 'Main du Seigneur des Ténèbres' : 'Ta main'} <span>{(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) + (me?.stares.length ?? 0)}</span></h2></div>
+                {me?.isOverlord ? (
+                  <span className="overlord-hint">Attribue chaque regard à un gobelin.</span>
+                ) : (
+                  <div className="draw-actions">
+                    <button className="draw-button action-draw" onClick={() => void draw('action')} disabled={busy || (deckCounts.actions === 0)}>
+                      <img src={`https://lh3.googleusercontent.com/d/${ACTION_BACK_IMAGE_ID}=w80`} alt="" aria-hidden="true" /> Piocher action{deckCounts.actions !== undefined && <small>{deckCounts.actions}</small>}
+                    </button>
+                    <button className="draw-button excuse-draw" onClick={() => void draw('excuse')} disabled={busy || (deckCounts.excuses === 0)}>
+                      <img src={`https://lh3.googleusercontent.com/d/${EXCUSE_BACK_IMAGE_ID}=w80`} alt="" aria-hidden="true" /> Piocher excuse{deckCounts.excuses !== undefined && <small>{deckCounts.excuses}</small>}
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="hand-cards">
                 {(me?.actions ?? []).map((id) => {
@@ -512,18 +594,38 @@ function App() {
                   const card = cardById.get(id)
                   return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={(event) => dragCard(event, id)} onDragEnd={() => setDraggingCardId(null)} onClick={() => { setHoveredCardId(id); setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'excuse' }) }} /> : null
                 })}
-                {(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) === 0 && <p className="no-cards">Ta main est vide. Pioche une carte pour continuer.</p>}
+                {(me?.stares ?? []).map((id) => {
+                  const card = cardById.get(id)
+                  return card ? <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onClick={() => { setHoveredCardId(id); setSelected({ playerId: myPlayerId, cardId: id, deckKind: 'stare' }) }} /> : null
+                })}
+                {(me?.actions.length ?? 0) + (me?.excuses.length ?? 0) + (me?.stares.length ?? 0) === 0 && <p className="no-cards">{me?.isOverlord ? 'Aucun regard à attribuer.' : 'Ta main est vide. Pioche une carte pour continuer.'}</p>}
               </div>
               <div className="hand-footer">
-                <span>Choisis une carte ou glisse-la sur le tapis pour la poser.</span>
+                <span>{selectedCard?.deckKind === 'stare' ? 'Choisis le gobelin qui recevra ce regard.' : 'Choisis une carte ou glisse-la sur le tapis pour la poser.'}</span>
                 {selectedCard && <div className="selected-actions">
-                  <button className="discard-button" onClick={() => void playOrDiscard(true)}>Défausser</button>
-                  <button className="play-button" onClick={() => void playOrDiscard(false)}>Poser sur la table <span>↗</span></button>
+                  {selectedCard.deckKind === 'stare' ? (
+                    <>
+                      <select className="stare-target-select" value={activeStareTargetId} onChange={(event) => setStareTargetId(event.target.value)} disabled={targetPlayers.length === 0} aria-label="Gobelin destinataire du Regard qui tue">
+                        {targetPlayers.length === 0
+                          ? <option value="">Aucun gobelin disponible</option>
+                          : targetPlayers.map((player) => <option key={player.id} value={player.id}>{player.nickname}</option>)}
+                      </select>
+                      <button className="play-button" onClick={() => void playOrDiscard(false)} disabled={!activeStareTargetId}>Attribuer le regard <span>↗</span></button>
+                    </>
+                  ) : (
+                    <>
+                      <button className="discard-button" onClick={() => void playOrDiscard(true)}>Défausser</button>
+                      <button className="play-button" onClick={() => void playOrDiscard(false)}>Poser sur la table <span>↗</span></button>
+                    </>
+                  )}
                 </div>}
               </div>
             </section>
           </section>
         </div>
+        {expandedCard && <div className="card-lightbox" role="dialog" aria-modal="true" aria-label={`Illustration de ${expandedCard.title}`} onClick={() => setExpandedCard(null)}>
+          <CardArtwork card={expandedCard} className="card-lightbox-artwork" size="large" />
+        </div>}
         {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role={error ? 'alert' : 'status'}>
           <span>{error ? '!' : '✦'}</span>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Fermer">×</button>
         </div>}
@@ -563,12 +665,16 @@ function App() {
           <legend className="field-label">SETS DE CARTES</legend>
           <label className="set-option">
             <input type="checkbox" checked={selectedSets.red} onChange={() => setSelectedSets((current) => ({ ...current, red: !current.red }))} />
-            <span>Set de base rouge</span><small>121 excuses · 12 actions</small>
+            <span>Set de base rouge</span><small>121 excuses · {redActionCount} actions</small>
           </label>
           <label className="set-option">
             <input type="checkbox" checked={selectedSets.green} onChange={() => setSelectedSets((current) => ({ ...current, green: !current.green }))} />
-            <span>Set de base vert</span><small>121 excuses · 12 actions</small>
+            <span>Set de base vert</span><small>121 excuses · {greenActionCount} actions</small>
           </label>
+          {selectedSets.green && <label className="optional-actions-option">
+            <input type="checkbox" checked={includeGreenSpecialActions} onChange={() => setIncludeGreenSpecialActions((value) => !value)} />
+            <span>Inclure les cartes actions spéciales</span><small>12 cartes</small>
+          </label>}
         </fieldset>
         <label className="field-label" htmlFor="nickname">TON PSEUDO</label>
         <input id="nickname" className="text-input" value={nickname} maxLength={24} placeholder="Ex. Gobelin numéro 4" onChange={(event) => setNickname(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !joinCode) void startLocal() }} />
@@ -600,33 +706,37 @@ function CardTile({ card, selected, dragging = false, compact = false, index = 0
   index?: number
   stackOnPrevious?: boolean
   onClick?: () => void
-  onHoverChange?: (cardId: string) => void
+  onHoverChange?: (cardId: string | null) => void
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
   onDragEnd?: () => void
 }) {
+  const classes = `playing-card card-${card.deckKind} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${selected ? 'is-selected' : ''} ${dragging ? 'is-dragging' : ''}`
+  if (onClick) return <button className={classes} onClick={onClick} onMouseEnter={() => onHoverChange?.(card.id)} onMouseLeave={() => onHoverChange?.(null)} onDragStart={onDragStart} onDragEnd={onDragEnd} draggable={card.deckKind !== 'stare'} aria-label={card.title} aria-pressed={selected}><CardArtwork card={card} className="card-artwork" /></button>
+  return <article className={classes} onMouseEnter={() => onHoverChange?.(card.id)} onMouseLeave={() => onHoverChange?.(null)} style={{ '--card-index': index } as CSSProperties} aria-label={card.title}><CardArtwork card={card} className="card-artwork" /></article>
+}
+
+function CardArtwork({ card, className, size = 'small' }: { card: Card; className: string; size?: 'small' | 'large' }) {
   const [failedImage, setFailedImage] = useState<{ imageId: string; sourceIndex: number } | null>(null)
-  const imageSourceIndex = failedImage && failedImage.imageId === card.imageId ? failedImage.sourceIndex : 0
+  const sourceIndex = failedImage && failedImage.imageId === card.imageId ? failedImage.sourceIndex : 0
+  const width = size === 'large' ? 1600 : 600
   const imageUrls = card.imageId
     ? [
-      `https://lh3.googleusercontent.com/d/${card.imageId}=w320`,
-      `https://drive.google.com/thumbnail?id=${card.imageId}&sz=w320`,
+      `https://lh3.googleusercontent.com/d/${card.imageId}=w${width}`,
+      `https://lh3.googleusercontent.com/d/${card.imageId}=w${size === 'large' ? 600 : 1600}`,
     ]
     : []
-  const contents = imageUrls[imageSourceIndex] ? (
-      <img
-        className="card-artwork"
-        src={imageUrls[imageSourceIndex]}
-        alt={card.title}
-        loading="lazy"
-        crossOrigin="anonymous"
-        onError={() => {
-          if (card.imageId) setFailedImage({ imageId: card.imageId, sourceIndex: imageSourceIndex + 1 })
-        }}
-      />
-    ) : <span className="card-art-fallback" aria-hidden="true">{card.symbol}</span>
-  const classes = `playing-card ${card.deckKind === 'action' ? 'card-action' : 'card-excuse'} ${compact ? 'card-compact' : ''} ${stackOnPrevious ? 'stack-on-previous' : ''} ${selected ? 'is-selected' : ''} ${dragging ? 'is-dragging' : ''}`
-  if (onClick) return <button className={classes} onClick={onClick} onMouseEnter={() => onHoverChange?.(card.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} draggable aria-label={card.title} aria-pressed={selected}>{contents}</button>
-  return <article className={classes} onMouseEnter={() => onHoverChange?.(card.id)} style={{ '--card-index': index } as CSSProperties} aria-label={card.title}>{contents}</article>
+  if (!imageUrls[sourceIndex]) return <span className={`card-art-fallback ${className}`} aria-hidden="true">{card.symbol}</span>
+  return <img
+    className={className}
+    src={imageUrls[sourceIndex]}
+    alt={card.title}
+    loading={size === 'small' ? 'lazy' : 'eager'}
+    draggable={false}
+    crossOrigin="anonymous"
+    onError={() => {
+      if (card.imageId) setFailedImage({ imageId: card.imageId, sourceIndex: sourceIndex + 1 })
+    }}
+  />
 }
 
 function errorMessage(error: unknown) {
