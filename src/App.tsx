@@ -723,7 +723,7 @@ function App() {
 
             <section className="hand-section">
               <div className="hand-heading">
-                <div><span className="eyebrow">{me?.isOverlord ? 'TES REGARDS QUI TUENT' : 'TES CARTES'}{!me?.isOverlord && me && me.watchCount > 0 && ` · ${me.watchCount} Regards noirs`}</span><h2>{me?.isOverlord ? 'Main du Seigneur des Ténèbres' : 'Ta main'} <span>{me?.isOverlord ? '∞' : (me?.actions.length ?? 0) + (me?.excuses.length ?? 0)}</span></h2></div>
+                <div><span className="eyebrow">{me?.isOverlord ? 'TES REGARDS QUI TUENT' : 'TES CARTES'}{!me?.isOverlord && me && me.watchCount > 0 && ` · ${me.watchCount} ${me.watchCount === 1 ? 'Regard noir' : 'Regards noirs'}`}</span><h2>{me?.isOverlord ? 'Main du Seigneur des Ténèbres' : 'Ta main'} <span>{me?.isOverlord ? '∞' : (me?.actions.length ?? 0) + (me?.excuses.length ?? 0)}</span></h2></div>
                 {me?.isOverlord ? (
                   <span className="overlord-hint">Attribue chaque regard à un gobelin.</span>
                 ) : (

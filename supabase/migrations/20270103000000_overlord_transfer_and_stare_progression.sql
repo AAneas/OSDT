@@ -404,3 +404,72 @@ revoke all on function public.freeplay_submit_suggestion(text, text, uuid) from 
 grant execute on function public.freeplay_archive_played_cards(uuid) to authenticated;
 grant execute on function public.freeplay_manage_played_card(uuid, uuid, text) to authenticated;
 grant execute on function public.freeplay_submit_suggestion(text, text, uuid) to authenticated;
+
+create or replace function public.freeplay_create_room(
+  p_nickname text,
+  p_action_cards uuid[],
+  p_excuse_cards uuid[],
+  p_stare_cards uuid[]
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_room_id uuid;
+  v_player_id uuid;
+  v_join_code text;
+  v_actions uuid[];
+  v_excuses uuid[];
+  v_action_count integer;
+  v_excuse_count integer;
+begin
+  if auth.uid() is null then raise exception 'Connecte-toi pour créer une salle.'; end if;
+  if p_nickname is null or char_length(btrim(p_nickname)) not between 1 and 24 then
+    raise exception 'Le pseudo doit contenir de 1 à 24 caractères.';
+  end if;
+  if coalesce(cardinality(p_action_cards), 0) < 3 or coalesce(cardinality(p_excuse_cards), 0) < 3 then
+    raise exception 'Les paquets doivent contenir au moins trois cartes de chaque type.';
+  end if;
+  if coalesce(cardinality(p_stare_cards), 0) <> 3
+     or (select count(distinct card_id) from unnest(p_stare_cards) as cards(card_id)) <> 3 then
+    raise exception 'Le Seigneur des Ténèbres doit recevoir les trois cartes Regard qui tue.';
+  end if;
+  if cardinality(p_action_cards) > 500 or cardinality(p_excuse_cards) > 500 then
+    raise exception 'Les paquets fournis sont trop grands.';
+  end if;
+
+  select array_agg(card_id order by random()) into v_actions
+  from unnest(p_action_cards) as cards(card_id);
+  select array_agg(card_id order by random()) into v_excuses
+  from unnest(p_excuse_cards) as cards(card_id);
+  v_action_count := cardinality(v_actions);
+  v_excuse_count := cardinality(v_excuses);
+
+  loop
+    v_join_code := upper(substr(encode(gen_random_bytes(8), 'hex'), 1, 6));
+    exit when not exists (select 1 from public.freeplay_rooms where join_code = v_join_code);
+  end loop;
+
+  insert into public.freeplay_rooms (join_code, created_by)
+  values (v_join_code, auth.uid())
+  returning id into v_room_id;
+
+  insert into public.freeplay_players (room_id, user_id, nickname, is_overlord)
+  values (v_room_id, auth.uid(), btrim(p_nickname), true)
+  returning id into v_player_id;
+
+  insert into public.freeplay_hands (player_id, action_cards, excuse_cards, stare_cards)
+  values (v_player_id, '{}'::uuid[], '{}'::uuid[], p_stare_cards);
+
+  insert into public.freeplay_decks (room_id, action_cards, excuse_cards)
+  values (
+    v_room_id,
+    case when v_action_count > 0 then v_actions else '{}'::uuid[] end,
+    case when v_excuse_count > 0 then v_excuses else '{}'::uuid[] end
+  );
+
+  return v_room_id;
+end;
+$$;
