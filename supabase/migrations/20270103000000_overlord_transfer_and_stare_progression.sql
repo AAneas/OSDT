@@ -1,3 +1,20 @@
+alter table public.freeplay_played_cards
+  add column if not exists is_archived boolean not null default false;
+
+create table if not exists public.freeplay_suggestions (
+  id uuid primary key default gen_random_uuid(),
+  submitted_by uuid references auth.users(id) on delete set null,
+  nickname text,
+  room_id uuid references public.freeplay_rooms(id) on delete set null,
+  message text not null check (char_length(message) between 1 and 2000),
+  created_at timestamptz not null default now()
+);
+
+alter table public.freeplay_suggestions enable row level security;
+revoke all on public.freeplay_suggestions from public, anon, authenticated;
+create index if not exists freeplay_suggestions_created_idx
+  on public.freeplay_suggestions(created_at desc);
+
 update public.freeplay_players p
 set watch_count = coalesce((
   select max(case c.card_id
@@ -171,3 +188,219 @@ $$;
 
 revoke all on function public.freeplay_change_overlord(uuid, uuid) from public, anon;
 grant execute on function public.freeplay_change_overlord(uuid, uuid) to authenticated;
+
+create or replace function public.freeplay_get_snapshot(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_player_id uuid;
+  v_room record;
+  v_hand record;
+begin
+  select p.id into v_player_id
+  from public.freeplay_players p
+  where p.room_id = p_room_id and p.user_id = auth.uid() and p.left_at is null;
+  if v_player_id is null then raise exception 'Tu ne fais pas partie de cette salle.'; end if;
+
+  select id, join_code, version into v_room
+  from public.freeplay_rooms where id = p_room_id;
+  select action_cards, excuse_cards, stare_cards into v_hand
+  from public.freeplay_hands where player_id = v_player_id;
+
+  return jsonb_build_object(
+    'room_id', v_room.id,
+    'join_code', v_room.join_code,
+    'player_id', v_player_id,
+    'version', v_room.version,
+    'players', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', p.id,
+        'nickname', p.nickname,
+        'is_overlord', p.is_overlord,
+        'watch_count', p.watch_count,
+        'is_connected', p.left_at is null and p.last_seen_at > now() - interval '75 seconds'
+      ) order by p.created_at)
+      from public.freeplay_players p where p.room_id = p_room_id
+    ), '[]'::jsonb),
+    'board', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', c.id,
+        'player_id', c.player_id,
+        'card_id', c.card_id,
+        'deck_kind', c.deck_kind,
+        'target_player_id', c.target_player_id,
+        'is_archived', c.is_archived
+      ) order by c.played_at, c.id)
+      from public.freeplay_played_cards c where c.room_id = p_room_id
+    ), '[]'::jsonb),
+    'hand', jsonb_build_object(
+      'actions', to_jsonb(coalesce(v_hand.action_cards, '{}'::uuid[])),
+      'excuses', to_jsonb(coalesce(v_hand.excuse_cards, '{}'::uuid[])),
+      'stares', to_jsonb(coalesce(v_hand.stare_cards, '{}'::uuid[]))
+    )
+  );
+end;
+$$;
+
+create or replace function public.freeplay_archive_played_cards(p_room_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_player_id uuid;
+  v_archived integer;
+begin
+  select id into v_player_id
+  from public.freeplay_players
+  where room_id = p_room_id and user_id = auth.uid() and is_overlord and left_at is null
+  for update;
+  if v_player_id is null then raise exception 'Seul le Seigneur des Ténèbres peut ranger les cartes du plateau.'; end if;
+
+  update public.freeplay_played_cards
+  set is_archived = true
+  where room_id = p_room_id and not is_archived;
+  get diagnostics v_archived = row_count;
+  if v_archived > 0 then
+    update public.freeplay_rooms set version = version + 1 where id = p_room_id;
+  end if;
+end;
+$$;
+
+create or replace function public.freeplay_manage_played_card(
+  p_room_id uuid,
+  p_played_card_id uuid,
+  p_action text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_overlord_id uuid;
+  v_entry record;
+  v_owner_is_overlord boolean;
+  v_stare_level integer;
+  v_changed integer;
+begin
+  select id into v_overlord_id
+  from public.freeplay_players
+  where room_id = p_room_id and user_id = auth.uid() and is_overlord and left_at is null
+  for update;
+  if v_overlord_id is null then raise exception 'Seul le Seigneur des Ténèbres peut modifier les cartes du plateau.'; end if;
+  if p_action is null or p_action not in ('discard', 'return') then raise exception 'Action de carte invalide.'; end if;
+
+  select id, player_id, card_id, deck_kind, target_player_id into v_entry
+  from public.freeplay_played_cards
+  where id = p_played_card_id and room_id = p_room_id
+  for update;
+  if not found then raise exception 'Cette carte n’est plus sur le plateau.'; end if;
+
+  select is_overlord into v_owner_is_overlord
+  from public.freeplay_players
+  where id = v_entry.player_id and room_id = p_room_id;
+  if v_owner_is_overlord is null then raise exception 'Le joueur ayant posé cette carte est introuvable.'; end if;
+
+  if v_entry.deck_kind = 'stare' then
+    v_stare_level := case v_entry.card_id
+      when '90000000-0000-4000-8000-000000000002'::uuid then 1
+      when '90000000-0000-4000-8000-000000000003'::uuid then 2
+      when '90000000-0000-4000-8000-000000000004'::uuid then 3
+      when '90000000-0000-4000-8000-000000000102'::uuid then 1
+      when '90000000-0000-4000-8000-000000000103'::uuid then 2
+      when '90000000-0000-4000-8000-000000000104'::uuid then 3
+    end;
+    if v_stare_level is null then raise exception 'Carte Regard qui tue invalide.'; end if;
+    if v_entry.target_player_id is not null then
+      if exists (
+        select 1
+        from public.freeplay_played_cards c
+        where c.room_id = p_room_id
+          and c.target_player_id = v_entry.target_player_id
+          and c.deck_kind = 'stare'
+          and c.id <> v_entry.id
+          and case c.card_id
+            when '90000000-0000-4000-8000-000000000002'::uuid then 1
+            when '90000000-0000-4000-8000-000000000003'::uuid then 2
+            when '90000000-0000-4000-8000-000000000004'::uuid then 3
+            when '90000000-0000-4000-8000-000000000102'::uuid then 1
+            when '90000000-0000-4000-8000-000000000103'::uuid then 2
+            when '90000000-0000-4000-8000-000000000104'::uuid then 3
+          end > v_stare_level
+      ) then
+        raise exception 'Retire d’abord les Regards de niveau supérieur attribués à ce gobelin.';
+      end if;
+      update public.freeplay_players
+      set watch_count = v_stare_level - 1
+      where id = v_entry.target_player_id and watch_count = v_stare_level;
+      get diagnostics v_changed = row_count;
+      if v_changed = 0 then raise exception 'La progression du regard a changé. Actualise la salle.'; end if;
+    end if;
+  elsif p_action = 'return' then
+    if v_owner_is_overlord then raise exception 'Une carte Action ou Excuse ne peut pas être rendue au Seigneur des Ténèbres.'; end if;
+    update public.freeplay_hands
+    set action_cards = case when v_entry.deck_kind = 'action' then array_append(action_cards, v_entry.card_id) else action_cards end,
+        excuse_cards = case when v_entry.deck_kind = 'excuse' then array_append(excuse_cards, v_entry.card_id) else excuse_cards end
+    where player_id = v_entry.player_id;
+    get diagnostics v_changed = row_count;
+    if v_changed = 0 then raise exception 'Impossible de rendre la carte à la main du joueur.'; end if;
+  end if;
+
+  if p_action = 'discard' then
+    insert into public.freeplay_discarded_cards (room_id, player_id, card_id, deck_kind)
+    values (p_room_id, v_entry.player_id, v_entry.card_id, v_entry.deck_kind);
+  end if;
+
+  delete from public.freeplay_played_cards where id = v_entry.id;
+  get diagnostics v_changed = row_count;
+  if v_changed = 0 then raise exception 'La carte n’a pas pu être retirée du plateau.'; end if;
+  update public.freeplay_rooms set version = version + 1 where id = p_room_id;
+end;
+$$;
+
+create or replace function public.freeplay_submit_suggestion(
+  p_message text,
+  p_nickname text,
+  p_room_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_message text;
+  v_nickname text;
+begin
+  if auth.uid() is null then raise exception 'Connecte-toi pour envoyer une suggestion.'; end if;
+  v_message := btrim(coalesce(p_message, ''));
+  if char_length(v_message) not between 1 and 2000 then
+    raise exception 'Le message doit contenir entre 1 et 2000 caractères.';
+  end if;
+  v_nickname := nullif(btrim(coalesce(p_nickname, '')), '');
+  if v_nickname is not null and char_length(v_nickname) > 24 then
+    raise exception 'Le pseudo ne peut pas dépasser 24 caractères.';
+  end if;
+  if p_room_id is not null and not exists (
+    select 1 from public.freeplay_players
+    where room_id = p_room_id and user_id = auth.uid() and left_at is null
+  ) then
+    raise exception 'Tu ne fais pas partie de cette salle.';
+  end if;
+
+  insert into public.freeplay_suggestions (submitted_by, nickname, room_id, message)
+  values (auth.uid(), v_nickname, p_room_id, v_message);
+end;
+$$;
+
+revoke all on function public.freeplay_archive_played_cards(uuid) from public, anon;
+revoke all on function public.freeplay_manage_played_card(uuid, uuid, text) from public, anon;
+revoke all on function public.freeplay_submit_suggestion(text, text, uuid) from public, anon;
+grant execute on function public.freeplay_archive_played_cards(uuid) to authenticated;
+grant execute on function public.freeplay_manage_played_card(uuid, uuid, text) to authenticated;
+grant execute on function public.freeplay_submit_suggestion(text, text, uuid) to authenticated;

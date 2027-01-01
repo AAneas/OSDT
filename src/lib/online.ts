@@ -7,7 +7,7 @@ export type OnlineSnapshot = {
   code: string
   myPlayerId: string
   players: Array<{ id: string; nickname: string; isOverlord: boolean; watchCount: number; isConnected: boolean }>
-  board: Array<{ id: string; playerId: string; cardId: string; deckKind: DeckKind; targetPlayerId: string | null }>
+  board: Array<{ id: string; playerId: string; cardId: string; deckKind: DeckKind; targetPlayerId: string | null; isArchived: boolean }>
   hand: { actions: string[]; excuses: string[]; stares: string[] }
   version: number
 }
@@ -17,7 +17,7 @@ type RpcSnapshot = {
   join_code: string
   player_id: string
   players: Array<{ id: string; nickname: string; is_overlord: boolean; watch_count: number; is_connected: boolean }>
-  board: Array<{ id: string; player_id: string; card_id: string; deck_kind: DeckKind; target_player_id: string | null }>
+  board: Array<{ id: string; player_id: string; card_id: string; deck_kind: DeckKind; target_player_id: string | null; is_archived: boolean }>
   hand: { actions: string[]; excuses: string[]; stares: string[] }
   version: number
 }
@@ -40,6 +40,7 @@ function normalizeSnapshot(value: RpcSnapshot): OnlineSnapshot {
       cardId: card.card_id,
       deckKind: card.deck_kind,
       targetPlayerId: card.target_player_id,
+      isArchived: Boolean(card.is_archived),
     })),
     hand: value.hand,
     version: value.version,
@@ -121,6 +122,34 @@ export async function changeOnlineOverlord(roomId: string, playerId: string) {
   const { error } = await getSupabase().rpc('freeplay_change_overlord', {
     p_room_id: roomId,
     p_target_player_id: playerId,
+  })
+  if (error) throw error
+}
+
+export async function manageOnlinePlayedCard(roomId: string, playedCardId: string, action: 'discard' | 'return') {
+  await ensureAnonymousSession()
+  const { error } = await getSupabase().rpc('freeplay_manage_played_card', {
+    p_room_id: roomId,
+    p_played_card_id: playedCardId,
+    p_action: action,
+  })
+  if (error) throw error
+}
+
+export async function archiveOnlinePlayedCards(roomId: string) {
+  await ensureAnonymousSession()
+  const { error } = await getSupabase().rpc('freeplay_archive_played_cards', {
+    p_room_id: roomId,
+  })
+  if (error) throw error
+}
+
+export async function submitOnlineSuggestion(message: string, nickname: string | null, roomId: string | null) {
+  await ensureAnonymousSession()
+  const { error } = await getSupabase().rpc('freeplay_submit_suggestion', {
+    p_message: message,
+    p_nickname: nickname,
+    p_room_id: roomId,
   })
   if (error) throw error
 }

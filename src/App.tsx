@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type DragEvent, type FormEvent, type MouseEvent } from 'react'
 import './App.css'
 import { ACTION_CARDS, EXCUSE_CARDS, LEGACY_ACTION_CARDS, LEGACY_EXCUSE_CARDS, STARE_CARDS, type Card, type DeckKind } from './data/cards'
 import { isSupabaseConfigured, prepareTabSession } from './lib/supabase'
@@ -12,7 +12,10 @@ import {
   leaveOnlineRoom,
   pingOnlineRoom,
   changeOnlineOverlord,
+  manageOnlinePlayedCard,
+  archiveOnlinePlayedCards,
   renameOnlinePlayer,
+  submitOnlineSuggestion,
   subscribeToRoom,
   type OnlineSnapshot,
 } from './lib/online'
@@ -34,6 +37,7 @@ type PlayedCard = {
   cardId: string
   deckKind: DeckKind
   targetPlayerId?: string | null
+  isArchived?: boolean
 }
 
 type LocalGame = {
@@ -48,6 +52,7 @@ type LocalGame = {
 
 type Screen = 'menu' | 'game'
 type SelectedCard = { playerId: string; cardId: string; deckKind: DeckKind } | null
+type BoardCardMenu = { entryId: string; left: number; top: number } | null
 
 const cardById = new Map([...ACTION_CARDS, ...EXCUSE_CARDS, ...STARE_CARDS, ...LEGACY_ACTION_CARDS, ...LEGACY_EXCUSE_CARDS].map((card) => [card.id, card]))
 const LOCAL_GAME_KEY = 'osdt-freeplay-v1'
@@ -160,6 +165,8 @@ function App() {
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null)
   const [pinnedCardId, setPinnedCardId] = useState<string | null>(null)
   const [expandedCard, setExpandedCard] = useState<Card | null>(null)
+  const [archivedCardsOpen, setArchivedCardsOpen] = useState(false)
+  const [boardCardMenu, setBoardCardMenu] = useState<BoardCardMenu>(null)
   const [stareTargetId, setStareTargetId] = useState('')
   const [cardTextSize, setCardTextSize] = useState(() => {
     const saved = Number(localStorage.getItem(CARD_TEXT_SIZE_KEY))
@@ -262,13 +269,17 @@ function App() {
   }, [game?.id, game?.online])
 
   useEffect(() => {
-    if (!expandedCard) return
+    if (!expandedCard && !archivedCardsOpen && !boardCardMenu) return
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setExpandedCard(null)
+      if (event.key === 'Escape') {
+        setExpandedCard(null)
+        setArchivedCardsOpen(false)
+        setBoardCardMenu(null)
+      }
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [expandedCard])
+  }, [archivedCardsOpen, boardCardMenu, expandedCard])
 
   const selectedCard = selected?.playerId === myPlayerId && (
     selected.deckKind === 'action' ? me?.actions.includes(selected.cardId)
@@ -280,6 +291,10 @@ function App() {
   const previewCard = (hoveredCardId ? cardById.get(hoveredCardId) : undefined)
     ?? (pinnedCardId ? cardById.get(pinnedCardId) : undefined)
     ?? selectedCard
+  const archivedBoardCards = game?.board.filter((entry) => entry.isArchived) ?? []
+  const visibleBoardCards = game?.board.filter((entry) => !entry.isArchived) ?? []
+  const contextualBoardEntry = boardCardMenu ? game?.board.find((entry) => entry.id === boardCardMenu.entryId) : undefined
+  const contextualBoardOwner = contextualBoardEntry ? game?.players.find((player) => player.id === contextualBoardEntry.playerId) : undefined
   const deckCounts = useMemo(() => ({
     actions: game?.online ? undefined : game?.actionDeck.length,
     excuses: game?.online ? undefined : game?.excuseDeck.length,
@@ -453,6 +468,56 @@ function App() {
     setRoomPanelFoldedUp(true)
   }
 
+  function openPlayedCard(event: MouseEvent<HTMLButtonElement>, entry: PlayedCard) {
+    selectBoardCard(entry.cardId)
+    if (!game?.online || !me?.isOverlord) return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    setBoardCardMenu({
+      entryId: entry.id,
+      left: Math.max(12, Math.min(bounds.left, window.innerWidth - 232)),
+      top: Math.max(12, Math.min(bounds.bottom, window.innerHeight - 132)),
+    })
+  }
+
+  async function archivePlayedCards() {
+    if (!game || !me?.isOverlord || visibleBoardCards.length === 0) return
+    setBusy(true)
+    setError('')
+    try {
+      if (game.online) {
+        await archiveOnlinePlayedCards(game.id)
+        setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+      } else {
+        setGame({ ...game, board: game.board.map((entry) => ({ ...entry, isArchived: true })) })
+      }
+      setNotice('Les cartes jouées ont été empilées.')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function managePlayedCard(action: 'discard' | 'return') {
+    if (!game?.online || !me?.isOverlord || !contextualBoardEntry) return
+    const wasStare = contextualBoardEntry.deckKind === 'stare'
+    setBusy(true)
+    setError('')
+    setBoardCardMenu(null)
+    try {
+      await manageOnlinePlayedCard(game.id, contextualBoardEntry.id, action)
+      setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+      setPinnedCardId(null)
+      setNotice(action === 'discard'
+        ? 'La carte a été supprimée du terrain.'
+        : wasStare ? 'Le Regard a été retiré du terrain ; les cartes du Seigneur restent illimitées.' : 'La carte a été rendue à son propriétaire.')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function dropCard(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setIsDragOverTable(false)
@@ -536,6 +601,7 @@ function App() {
             {game.code && <button className="invite-code" onClick={() => void copyCode(game.code, setError, setNotice)}>
               Salle {game.code} <span aria-hidden="true">⧉</span>
             </button>}
+            <SuggestionWidget nickname={me?.nickname || nickname.trim() || null} roomId={game.online ? game.id : null} onlineReady={onlineReady} />
             <button className="quiet-button" onClick={() => void leaveGame()}>Retour au menu</button>
           </div>
         </header>
@@ -613,7 +679,10 @@ function App() {
           <section className="table-area">
             <div className="table-heading">
               <div><span className="eyebrow">PARTIE LIBRE · AUCUN TOUR IMPOSÉ</span><h1>La table des excuses</h1></div>
-              <span className="table-status"><i /> Partie en cours</span>
+              <div className="table-heading-actions">
+                {me?.isOverlord && visibleBoardCards.length > 0 && <button className="archive-cards-button" onClick={() => void archivePlayedCards()} disabled={busy}>Empiler les cartes</button>}
+                <span className="table-status"><i /> Partie en cours</span>
+              </div>
             </div>
             <div
               className={`play-table ${isDragOverTable ? 'is-drop-target' : ''}`}
@@ -621,23 +690,27 @@ function App() {
               onDragLeave={() => setIsDragOverTable(false)}
               onDrop={dropCard}
             >
-              {game.board.length === 0 ? (
+              {archivedBoardCards.length > 0 && <button className="archived-stack" onClick={() => setArchivedCardsOpen(true)} aria-label={`Afficher les ${archivedBoardCards.length} cartes jouées empilées`}>
+                <span className="archived-stack-fan" aria-hidden="true"><i /><i /><i /></span>
+                <span>{archivedBoardCards.length} rangée{archivedBoardCards.length === 1 ? '' : 's'}</span>
+              </button>}
+              {visibleBoardCards.length === 0 ? (
                 <div className="empty-table">
                   <span className="empty-symbol">✧</span>
-                  <h3>La table est encore vierge</h3>
-                  <p>Pose une carte ou attribue un regard pour commencer le récit.</p>
+                  <h3>{archivedBoardCards.length > 0 ? 'Toutes les cartes sont empilées' : 'La table est encore vierge'}</h3>
+                  <p>{archivedBoardCards.length > 0 ? 'Clique sur la pile en haut à gauche pour les consulter.' : 'Pose une carte ou attribue un regard pour commencer le récit.'}</p>
                 </div>
               ) : (
                 <div className="played-cards" aria-label="Cartes jouées">
-                  {game.board.map((entry, index) => {
+                  {visibleBoardCards.map((entry, index) => {
                     const card = cardById.get(entry.cardId)
                     const owner = game.players.find((player) => player.id === entry.playerId)
                     if (!card) return null
-                    const previousCard = index > 0 ? cardById.get(game.board[index - 1].cardId) : undefined
+                    const previousCard = index > 0 ? cardById.get(visibleBoardCards[index - 1].cardId) : undefined
                     const stackOnPrevious = previousCard?.effect === 'main'
                       || (previousCard?.effect === 'doigt' && card.deckKind === 'excuse')
                     return <div className="played-card-wrap" key={entry.id}>
-                      <CardTile card={card} compact index={index} stackOnPrevious={stackOnPrevious} selected={pinnedCardId === card.id} onHoverChange={setHoveredCardId} onClick={() => selectBoardCard(card.id)} />
+                      <CardTile card={card} compact index={index} stackOnPrevious={stackOnPrevious} selected={pinnedCardId === card.id} onHoverChange={setHoveredCardId} onClick={(event) => openPlayedCard(event, entry)} />
                       <span className="played-card-owner">{entry.deckKind === 'stare'
                         ? `${owner?.nickname ?? 'Seigneur des Ténèbres'} → ${game.players.find((player) => player.id === entry.targetPlayerId)?.nickname ?? 'Gobelin'}`
                         : owner?.nickname ?? 'Gobelin'}</span>
@@ -711,6 +784,31 @@ function App() {
             </section>
           </section>
         </div>
+        {archivedCardsOpen && <div className="archive-modal-backdrop" role="presentation" onClick={() => setArchivedCardsOpen(false)}>
+          <section className="archive-modal" role="dialog" aria-modal="true" aria-labelledby="archive-modal-title" onClick={(event) => event.stopPropagation()}>
+            <header><div><span className="eyebrow">LE RÉCIT</span><h2 id="archive-modal-title">Cartes jouées empilées</h2></div><button className="modal-close" onClick={() => setArchivedCardsOpen(false)} aria-label="Fermer">×</button></header>
+            <div className="archive-card-grid">
+              {archivedBoardCards.map((entry, index) => {
+                const card = cardById.get(entry.cardId)
+                const owner = game.players.find((player) => player.id === entry.playerId)
+                if (!card) return null
+                return <div className="archive-card-wrap" key={entry.id}>
+                  <CardTile card={card} compact index={index} selected={pinnedCardId === card.id} onHoverChange={setHoveredCardId} onClick={(event) => openPlayedCard(event, entry)} />
+                  <span>{owner?.nickname ?? 'Gobelin'}</span>
+                </div>
+              })}
+            </div>
+          </section>
+        </div>}
+        {boardCardMenu && contextualBoardEntry && <><button className="board-context-dismiss" onClick={() => setBoardCardMenu(null)} aria-label="Fermer le menu de la carte" />
+          <div className="board-context-menu" role="menu" style={{ left: boardCardMenu.left, top: boardCardMenu.top }}>
+            <span className="board-context-caption">{contextualBoardOwner?.nickname ?? 'Joueur'} · {cardById.get(contextualBoardEntry.cardId)?.title}</span>
+            <button role="menuitem" onClick={() => void managePlayedCard('discard')} disabled={busy}>Supprimer du terrain</button>
+            <button role="menuitem" onClick={() => void managePlayedCard('return')} disabled={busy || (contextualBoardEntry.deckKind !== 'stare' && contextualBoardOwner?.isOverlord)}>
+              Renvoyer à {contextualBoardEntry.deckKind === 'stare' ? 'Seigneur des Ténèbres' : contextualBoardOwner?.nickname ?? 'son propriétaire'}
+            </button>
+          </div>
+        </>}
         {expandedCard && <div className="card-lightbox" role="dialog" aria-modal="true" aria-label={`Illustration de ${expandedCard.title}`} onClick={() => setExpandedCard(null)}>
           <CardArtwork card={expandedCard} className="card-lightbox-artwork" size="large" />
         </div>}
@@ -727,6 +825,7 @@ function App() {
       <header className="topbar landing-nav">
         <a className="brand" href="#"><span className="brand-mark">OS</span><span>Oui, Seigneur des Ténèbres</span></a>
         <span className="version-pill">VERSION MINIMALE · FREEPLAY</span>
+        <SuggestionWidget nickname={nickname.trim() || null} roomId={null} onlineReady={onlineReady} />
       </header>
       <section className="welcome">
         <div className="welcome-copy">
@@ -793,7 +892,7 @@ function CardTile({ card, selected, dragging = false, compact = false, index = 0
   compact?: boolean
   index?: number
   stackOnPrevious?: boolean
-  onClick?: () => void
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void
   onHoverChange?: (cardId: string | null) => void
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
   onDragEnd?: () => void
@@ -825,6 +924,73 @@ function CardArtwork({ card, className, size = 'small' }: { card: Card; classNam
       if (card.imageId) setFailedImage({ imageId: card.imageId, sourceIndex: sourceIndex + 1 })
     }}
   />
+}
+
+function SuggestionWidget({ nickname, roomId, onlineReady }: { nickname: string | null; roomId: string | null; onlineReady: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+
+  useEffect(() => {
+    if (!open) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [open])
+
+  async function sendSuggestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!onlineReady) {
+      setError('La boîte à suggestions nécessite une connexion en ligne configurée.')
+      return
+    }
+    if (!message.trim()) {
+      setError('Écris un message avant de l’envoyer.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setSuccess('')
+    try {
+      await submitOnlineSuggestion(message, nickname, roomId)
+      setMessage('')
+      setSuccess('Merci, ta suggestion a bien été envoyée.')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="suggestion-widget">
+      <button className="suggestion-trigger" onClick={() => { setOpen(true); setError(''); setSuccess('') }} aria-label="Ouvrir la boîte à suggestion">
+        <span aria-hidden="true">✉</span><span className="suggestion-trigger-label">Boîte à suggestion</span>
+      </button>
+      {open && <div className="suggestion-modal-backdrop" role="presentation" onClick={() => setOpen(false)}>
+        <section className="suggestion-modal" role="dialog" aria-modal="true" aria-labelledby="suggestion-modal-title" onClick={(event) => event.stopPropagation()}>
+          <header><div><span className="eyebrow">OSDT · FREEPLAY</span><h2 id="suggestion-modal-title">Boîte à suggestion</h2></div><button className="modal-close" onClick={() => setOpen(false)} aria-label="Fermer">×</button></header>
+          <p>Une idée, un souci ou une amélioration ? Laisse-nous un message.</p>
+          <form onSubmit={(event) => void sendSuggestion(event)}>
+            <label htmlFor="suggestion-message">Ton message</label>
+            <textarea id="suggestion-message" value={message} maxLength={2000} required rows={6} onChange={(event) => setMessage(event.target.value)} placeholder="Écris ta suggestion ici…" />
+            <div className="suggestion-form-footer">
+              <span>{message.length}/2000</span>
+              <button className="play-button" type="submit" disabled={busy || !message.trim()}>{busy ? 'Envoi…' : 'Envoyer'}</button>
+            </div>
+          </form>
+          {!onlineReady && <p className="suggestion-error">L’envoi sera disponible lorsque Supabase sera configuré.</p>}
+          {error && <p className="suggestion-error" role="alert">{error}</p>}
+          {success && <p className="suggestion-success" role="status">{success}</p>}
+          <p className="suggestion-privacy">Les suggestions sont enregistrées pour l’équipe et ne sont pas visibles par les autres joueurs.</p>
+        </section>
+      </div>}
+    </div>
+  )
 }
 
 function errorMessage(error: unknown) {
