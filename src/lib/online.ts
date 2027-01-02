@@ -16,6 +16,7 @@ export type OnlineSnapshot = {
   players: Array<{ id: string; nickname: string; isOverlord: boolean; watchCount: number; isConnected: boolean }>
   board: Array<{ id: string; playerId: string; cardId: string; deckKind: DeckKind; targetPlayerId: string | null; isArchived: boolean }>
   hand: { actions: string[]; excuses: string[]; stares: string[] }
+  cardIds: string[]
   version: number
   mode: GameMode
   modeSettings: GameModeSettings
@@ -31,6 +32,7 @@ type RpcSnapshot = {
   players: Array<{ id: string; nickname: string; is_overlord: boolean; watch_count: number; is_connected: boolean }>
   board: Array<{ id: string; player_id: string; card_id: string; deck_kind: DeckKind; target_player_id: string | null; is_archived: boolean }>
   hand: { actions: string[]; excuses: string[]; stares: string[] }
+  card_ids?: string[]
   version: number
   game_mode: GameMode
   game_settings: GameModeSettings
@@ -60,6 +62,7 @@ function normalizeSnapshot(value: RpcSnapshot): OnlineSnapshot {
       isArchived: Boolean(card.is_archived),
     })),
     hand: value.hand,
+    cardIds: value.card_ids ?? [],
     version: value.version,
     mode: value.game_mode,
     modeSettings: value.game_settings,
@@ -177,6 +180,58 @@ export async function playOnlineYesMasterAction(
     p_excuse_card_id: excuseCardId ?? null,
     p_chosen_type: chosenType ?? null,
     p_action_card_ids: actionCardIds,
+  })
+  if (error) throw error
+}
+
+export async function playOnlineNoOverlordAction(
+  roomId: string,
+  action: 'choose_mission' | 'choose_alliance' | 'hero_play_excuse' | 'hero_use_ally' | 'hero_pass' | 'gm_play_trap' | 'gm_play_enemy' | 'gm_refill' | 'gm_stare' | 'gm_pass' | 'resolution_continue',
+  targetPlayerId?: string,
+  cardId?: string,
+  excuseCardId?: string,
+  chosenType?: 'item' | 'place' | 'character' | 'monster' | 'event',
+  secondCardId?: string,
+) {
+  await ensureAnonymousSession()
+  const { error } = await getSupabase().rpc('freeplay_no_overlord_action', {
+    p_room_id: roomId,
+    p_action: action,
+    p_target_player_id: targetPlayerId ?? null,
+    p_card_id: cardId ?? null,
+    p_excuse_card_id: excuseCardId ?? null,
+    p_chosen_type: chosenType ?? null,
+    p_second_card_id: secondCardId ?? null,
+  })
+  if (error) throw error
+}
+
+export async function playOnlineIAmOverlordAction(
+  roomId: string,
+  action: 'adversary_create_obstacle' | 'adversary_pass' | 'overlord_resolve' | 'overlord_recover' | 'overlord_interrupt' | 'overlord_resurrect' | 'overlord_swap' | 'overlord_snoop' | 'overlord_pass',
+  targetPlayerId?: string,
+  cardId?: string,
+  excuseCardId?: string,
+  chosenType?: 'item' | 'place' | 'character' | 'monster' | 'event',
+  secondCardId?: string,
+) {
+  await ensureAnonymousSession()
+  const { error } = await getSupabase().rpc('freeplay_i_am_overlord_action', {
+    p_room_id: roomId,
+    p_action: action,
+    p_target_player_id: targetPlayerId ?? null,
+    p_card_id: cardId ?? null,
+    p_excuse_card_id: excuseCardId ?? null,
+    p_chosen_type: chosenType ?? null,
+    p_second_card_id: secondCardId ?? null,
+  })
+  if (error) throw error
+}
+
+export async function drawOnlineIAmOverlordCard(roomId: string) {
+  await ensureAnonymousSession()
+  const { error } = await getSupabase().rpc('freeplay_i_am_draw', {
+    p_room_id: roomId,
   })
   if (error) throw error
 }

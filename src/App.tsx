@@ -10,6 +10,9 @@ import {
   voteOnlineBriefStory,
   playOnlineYesOverlordAction,
   playOnlineYesMasterAction,
+  playOnlineNoOverlordAction,
+  playOnlineIAmOverlordAction,
+  drawOnlineIAmOverlordCard,
   getOnlineSnapshot,
   joinOnlineRoom,
   playOnlineCard,
@@ -58,6 +61,7 @@ type LocalGame = {
   mode: GameMode
   modeSettings: GameModeSettings
   modeState: GameModeState
+  cardIds: string[]
   guidedStories: GuidedStory[]
   myGuidedStory: GuidedStory | null
 }
@@ -96,6 +100,14 @@ function isExcuseType(value: unknown): value is ExcuseType {
   return typeof value === 'string' && Object.hasOwn(EXCUSE_TYPE_LABELS, value)
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
 function createLocalGame(nickname: string, actionCards: Card[], excuseCards: Card[]): LocalGame {
   const actions = shuffled(actionCards.map((card) => card.id))
   const excuses = shuffled(excuseCards.map((card) => card.id))
@@ -120,6 +132,7 @@ function createLocalGame(nickname: string, actionCards: Card[], excuseCards: Car
     mode: 'freeplay',
     modeSettings: { excuseHandSize: 3, nonOverlordVariant: 'short' },
     modeState: { phase: 'freeplay' },
+    cardIds: [],
     guidedStories: [],
     myGuidedStory: null,
   }
@@ -142,6 +155,7 @@ function fromOnlineSnapshot(snapshot: OnlineSnapshot): LocalGame {
     mode: snapshot.mode,
     modeSettings: snapshot.modeSettings,
     modeState: snapshot.modeState,
+    cardIds: snapshot.cardIds,
     guidedStories: snapshot.guidedStories,
     myGuidedStory: snapshot.myGuidedStory,
   }
@@ -179,6 +193,7 @@ function readLocalGame(): LocalGame | null {
       mode: 'freeplay',
       modeSettings: { excuseHandSize: 3, nonOverlordVariant: 'short' },
       modeState: { phase: 'freeplay' },
+      cardIds: [],
       guidedStories: [],
       myGuidedStory: null,
     }
@@ -216,6 +231,11 @@ function App() {
   const [masterDiscardActionIds, setMasterDiscardActionIds] = useState<string[]>([])
   const [masterInterruptActionId, setMasterInterruptActionId] = useState('')
   const [wildCardType, setWildCardType] = useState<'item' | 'place' | 'character' | 'monster' | 'event'>('item')
+  const [allianceAllyId, setAllianceAllyId] = useState('')
+  const [allianceEnemyId, setAllianceEnemyId] = useState('')
+  const [noGmEnemyTarget, setNoGmEnemyTarget] = useState('')
+  const [noGmStareTarget, setNoGmStareTarget] = useState('')
+  const [iAmInterruptExcuseId, setIAmInterruptExcuseId] = useState('')
   const [cardTextSize, setCardTextSize] = useState(() => {
     const saved = Number(localStorage.getItem(CARD_TEXT_SIZE_KEY))
     return Number.isInteger(saved) && saved >= 12 && saved <= 24 ? saved : 16
@@ -229,6 +249,7 @@ function App() {
     ? 'Restauration de la salle en ligne…'
     : initialLocalGame ? 'Partie locale restaurée après rechargement.' : '')
   const [busy, setBusy] = useState(Boolean(pendingRoomId))
+  const [rulesOpen, setRulesOpen] = useState(false)
 
   const me = game?.players.find((player) => player.id === myPlayerId) ?? null
   const onlineReady = isSupabaseConfigured()
@@ -362,6 +383,9 @@ function App() {
     selected.deckKind === 'action' ? me?.actions.includes(selected.cardId)
       : selected.deckKind === 'excuse' ? me?.excuses.includes(selected.cardId)
         : availableStareCards.some((card) => card.id === selected.cardId)
+          || ((game?.mode === 'no_overlord' || game?.mode === 'i_am_overlord') && me?.isOverlord === true && (me.stares ?? []).includes(selected.cardId))
+          || (game?.mode === 'no_overlord' && game.modeState.phase === 'mission_choose'
+            && stringArray(game.modeState.missionCandidates).includes(selected.cardId))
   )
     ? cardById.get(selected.cardId)
     : undefined
@@ -401,6 +425,47 @@ function App() {
   const briefWinners = Array.isArray(game?.modeState.winnerPlayerIds)
     ? game.modeState.winnerPlayerIds.filter((id): id is string => typeof id === 'string')
     : []
+  const noPhase = game?.mode === 'no_overlord' ? game.modeState.phase : null
+  const iAmPhase = game?.mode === 'i_am_overlord' ? game.modeState.phase : null
+  const noState = game?.mode === 'no_overlord' ? game.modeState : null
+  const iAmState = game?.mode === 'i_am_overlord' ? game.modeState : null
+  const noMissionCandidates = stringArray(noState?.missionCandidates)
+  const noDead = stringArray(noState?.deadPlayerIds)
+  const noHeroIds = stringArray(noState?.heroIds)
+  const noAlliances: Record<string, unknown> = isRecord(noState?.alliances) ? noState.alliances : {}
+  const noLastResult = isRecord(noState?.lastResult) ? noState.lastResult : null
+  const noNextPlayer = typeof noState?.nextPlayerId === 'string' ? noState.nextPlayerId : null
+  const noCurrentPlayer = typeof noState?.currentPlayerId === 'string' ? noState.currentPlayerId : null
+  const noWinners = stringArray(noState?.winnerPlayerIds)
+  const noReason = typeof noState?.finishedReason === 'string' ? noState.finishedReason : null
+  const noVariant = typeof noState?.nonOverlordVariant === 'string' ? noState.nonOverlordVariant : 'short'
+  const myAlliance = isRecord(noAlliances[myPlayerId]) ? noAlliances[myPlayerId] : null
+  const noCanContinue = noPhase === 'resolution' && (noCurrentPlayer === myPlayerId || noNextPlayer === myPlayerId)
+  const noGmCanAct = noPhase === 'adventure' && noCurrentPlayer === myPlayerId && me?.isOverlord === true
+  const noHeroCanAct = noPhase === 'adventure' && noCurrentPlayer === myPlayerId && me?.isOverlord !== true && !noDead.includes(myPlayerId)
+  const noAllAlliesReady = noHeroIds.length > 0 && noHeroIds.every((id) => {
+    const alliance = isRecord(noAlliances[id]) ? noAlliances[id] : null
+    return Boolean(alliance?.allyCardId && alliance?.enemyCardId)
+  })
+  const iAmObstacles = Array.isArray(iAmState?.obstacles) ? iAmState.obstacles.filter(isRecord) : []
+  const iAmLastResult = isRecord(iAmState?.lastResult) ? iAmState.lastResult : null
+  const iAmWinners = stringArray(iAmState?.winnerPlayerIds)
+  const iAmReason = typeof iAmState?.finishedReason === 'string' ? iAmState.finishedReason : null
+  const iAmCurrent = typeof iAmState?.currentPlayerId === 'string' ? iAmState.currentPlayerId : null
+  const iAmIsOverlordTurn = iAmPhase === 'overlord_turn' && iAmCurrent === myPlayerId
+  const iAmIsAdversaryTurn = iAmPhase === 'adversary_turn' && iAmCurrent === myPlayerId
+  const iAmInterruptExcuseValid = Boolean(iAmInterruptExcuseId && (me?.excuses ?? []).includes(iAmInterruptExcuseId))
+  const iAmOverlordDeckCount = typeof iAmState?.overlordDeckCount === 'number' ? iAmState.overlordDeckCount : 0
+  const iAmAdversaryDeckCount = typeof iAmState?.adversaryDeckCount === 'number' ? iAmState.adversaryDeckCount : 0
+  const guidedStareCards = (game?.mode === 'no_overlord' || game?.mode === 'i_am_overlord') && me?.isOverlord === true
+    ? me.stares.map((id) => cardById.get(id)).filter((card): card is Card => Boolean(card))
+    : []
+  const guidedOverlord = (game?.mode === 'no_overlord' || game?.mode === 'i_am_overlord') && me?.isOverlord === true
+  const overlordHandMode = usesOverlordStareHand
+  const renderStareCards = overlordHandMode
+    ? (game?.mode === 'yes_overlord' || game?.mode === 'freeplay' ? availableStareCards : guidedStareCards)
+    : guidedOverlord ? guidedStareCards : []
+  const handCardCount = (me?.actions.length ?? 0) + (me?.excuses.length ?? 0) + renderStareCards.length
 
   async function startLocal() {
     const name = nickname.trim()
@@ -541,7 +606,61 @@ function App() {
     }
   }
 
-  async function joinRoom() {
+  async function playNoOverlordAction(
+  action: 'choose_mission' | 'choose_alliance' | 'hero_play_excuse' | 'hero_use_ally' | 'hero_pass' | 'gm_play_trap' | 'gm_play_enemy' | 'gm_refill' | 'gm_stare' | 'gm_pass' | 'resolution_continue',
+  targetPlayerId?: string,
+  cardId?: string,
+  excuseCardId?: string,
+  chosenType?: 'item' | 'place' | 'character' | 'monster' | 'event',
+  secondCardId?: string,
+) {
+  if (!game?.online || game.mode !== 'no_overlord') return
+  setBusy(true)
+  setError('')
+  try {
+    await playOnlineNoOverlordAction(game.id, action, targetPlayerId, cardId, excuseCardId, chosenType, secondCardId)
+    setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+    setSelected(null)
+    setHoveredCardId(null)
+    setAllianceAllyId('')
+    setAllianceEnemyId('')
+    setNoGmEnemyTarget('')
+    setNoGmStareTarget('')
+    setNotice('Action de jeu enregistrée.')
+  } catch (caught) {
+    setError(errorMessage(caught))
+  } finally {
+    setBusy(false)
+  }
+}
+
+async function playIAmOverlordAction(
+  action: 'adversary_create_obstacle' | 'adversary_pass' | 'overlord_resolve' | 'overlord_recover' | 'overlord_interrupt' | 'overlord_resurrect' | 'overlord_swap' | 'overlord_snoop' | 'overlord_pass',
+  targetPlayerId?: string,
+  cardId?: string,
+  excuseCardId?: string,
+  chosenType?: 'item' | 'place' | 'character' | 'monster' | 'event',
+  secondCardId?: string,
+) {
+  if (!game?.online || game.mode !== 'i_am_overlord') return
+  setBusy(true)
+  setError('')
+  try {
+    await playOnlineIAmOverlordAction(game.id, action, targetPlayerId, cardId, excuseCardId, chosenType, secondCardId)
+    await drawOnlineIAmOverlordCard(game.id)
+    setGame(fromOnlineSnapshot(await getOnlineSnapshot(game.id)))
+    setSelected(null)
+    setHoveredCardId(null)
+    setIAmInterruptExcuseId('')
+    setNotice('Action de jeu enregistrée.')
+  } catch (caught) {
+    setError(errorMessage(caught))
+  } finally {
+    setBusy(false)
+  }
+}
+
+async function joinRoom() {
     const name = nickname.trim()
     const code = joinCode.trim().toUpperCase()
     if (!name || !code) return setError('Saisis ton pseudo et le code de la salle.')
@@ -577,6 +696,7 @@ function App() {
     if (game.mode === 'brief') return setError('Dans En bref, la main est fixe : sélectionne six cartes pour ton histoire.')
     if (game.mode === 'yes_overlord') return setError('Dans ce mode, les cartes se jouent pendant le tour du gobelin.')
     if (game.mode === 'yes_master') return setError('Dans ce mode, ta main se complète au début de ton tour guidé.')
+    if (game.mode === 'no_overlord' || game.mode === 'i_am_overlord') return setError('Dans ce mode, la main est gérée par les tours du jeu.')
     if (me.isOverlord) return setError('Le Seigneur des Ténèbres ne peut pas piocher de cartes Action ou Excuse.')
     if (deckKind === 'stare') return setError('Les cartes Regard qui tue ne se piochent pas.')
     setError('')
@@ -623,6 +743,7 @@ function App() {
   async function playOrDiscard(discard: boolean, cardToPlay = selected) {
     if (!game || !cardToPlay || cardToPlay.playerId !== myPlayerId) return
     if (game.mode === 'brief') return setError('Dans En bref, choisis six cartes puis envoie ton histoire.')
+    if (game.mode === 'no_overlord' || game.mode === 'i_am_overlord') return setError('Utilise les actions guidées pour jouer dans ce mode.')
     if (game.mode === 'yes_overlord') {
       if (discard || cardToPlay.deckKind !== 'stare') return setError('Dans ce mode, seules les cartes Regard du Seigneur se jouent hors tour.')
       await playYesOverlordAction('stare', activeStareTargetId, cardToPlay.cardId)
@@ -821,10 +942,20 @@ function App() {
             {game.code && <button className="invite-code" onClick={() => void copyCode(game.code, setError, setNotice)}>
               Salle {game.code} <span aria-hidden="true">⧉</span>
             </button>}
+            <button className="suggestion-trigger" onClick={() => { setRulesOpen(true); setError('') }} aria-label="Ouvrir les règles">
+              <span aria-hidden="true">📖</span><span className="suggestion-trigger-label">Règles</span>
+            </button>
             <SuggestionWidget nickname={me?.nickname || nickname.trim() || null} roomId={game.online ? game.id : null} onlineReady={onlineReady} />
             <button className="quiet-button" onClick={() => void leaveGame()}>Retour au menu</button>
           </div>
-        </header>
+</header>
+        {rulesOpen && <div className="suggestion-modal-backdrop" role="presentation" onClick={() => setRulesOpen(false)}>
+          <section className="suggestion-modal" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title" onClick={(event) => event.stopPropagation()}>
+            <header><div><span className="eyebrow">OSDT · RÈGLES</span><h2 id="rules-modal-title">Règles du jeu</h2></div><button className="modal-close" onClick={() => setRulesOpen(false)} aria-label="Fermer">×</button></header>
+            <p><strong>Mode en cours :</strong> {GAME_MODES.find((mode) => mode.id === game.mode)?.title ?? game.mode}</p>
+            <p>Consulte le document complet des règles ici : <a href="https://docs.google.com/document/d/1FmSyd_Tt05JYVRhnyJqdIwiXAPaZmf-3-XBVw9LQ88U/edit" target="_blank" rel="noopener noreferrer">Ouvrir les règles</a></p>
+          </section>
+        </div>}
 
         {guidedLobby ? <section className="guided-lobby panel">
           <span className="eyebrow">MODE GUIDÉ · SALLE D’ATTENTE</span>
@@ -914,7 +1045,7 @@ function App() {
 
           <section className="table-area">
             <div className="table-heading">
-              <div><span className="eyebrow">{game.mode === 'brief' ? 'EN BREF · RÉCIT COLLECTIF' : game.mode === 'yes_overlord' ? 'RÈGLES GUIDÉES · TOUR DES GOBELINS' : game.mode === 'yes_master' ? 'RÈGLES GUIDÉES · INTERROGATOIRE' : 'PARTIE LIBRE · AUCUN TOUR IMPOSÉ'}</span><h1>{game.mode === 'brief' ? 'Les histoires' : game.mode === 'yes_overlord' ? 'La mission a échoué' : game.mode === 'yes_master' ? 'L’accusation du Maître' : 'La table des excuses'}</h1></div>
+              <div><span className="eyebrow">{game.mode === 'brief' ? 'EN BREF · RÉCIT COLLECTIF' : game.mode === 'yes_overlord' ? 'RÈGLES GUIDÉES · TOUR DES GOBELINS' : game.mode === 'yes_master' ? 'RÈGLES GUIDÉES · INTERROGATOIRE' : game.mode === 'no_overlord' ? 'RÈGLES GUIDÉES · NARRATION ET MISSION' : game.mode === 'i_am_overlord' ? 'RÈGLES GUIDÉES · DEUX CAMPAGNES' : 'PARTIE LIBRE · AUCUN TOUR IMPOSÉ'}</span><h1>{game.mode === 'brief' ? 'Les histoires' : game.mode === 'yes_overlord' ? 'La mission a échoué' : game.mode === 'yes_master' ? 'L’accusation du Maître' : game.mode === 'no_overlord' ? 'La mission des gobelins' : game.mode === 'i_am_overlord' ? 'Les deux camps' : 'La table des excuses'}</h1></div>
               <div className="table-heading-actions">
                 {game.mode === 'freeplay' && me?.isOverlord && visibleBoardCards.length > 0 && <button className="archive-cards-button" onClick={() => void archivePlayedCards()} disabled={busy}>Empiler les cartes</button>}
                 <span className="table-status"><i /> {game.mode === 'brief' && briefPhase === 'finished' ? 'Vote terminé' : 'Partie en cours'}</span>
@@ -1162,6 +1293,163 @@ function App() {
                 </div>
               </>}
             </section>}
+            {game.mode === 'no_overlord' && <section className="guided-mode-panel panel" aria-live="polite">
+              <span className="eyebrow">NON, SEIGNEUR DES TÉNÈBRES</span>
+              <p>{noVariant === 'long' ? 'Variante longue : la partie se termine lorsque tous les gobelins sont morts.' : 'Variante courte : la partie se termine lorsque la mission est réussie.'}</p>
+              <p className="brief-progress">Si le Maître n’a plus de Regard, le compte de surveillance d’un gobelin augmente quand même.</p>
+              {noPhase === 'mission_choose' && <>
+                <h2>Choisis la carte de mission</h2>
+                <p>Les trois premières cartes Excuse sont retournées. Choisis-en une comme objectif de mission.</p>
+                <div className="brief-story-cards">
+                  {noMissionCandidates.map((id) => {
+                    const card = cardById.get(id)
+                    return card ? <CardTile key={id} card={card} compact selected={selectedCard?.id === id} onClick={() => selectHandCard(id, card.deckKind)} /> : null
+                  })}
+                </div>
+                {selectedCard && noMissionCandidates.includes(selectedCard.id)
+                  ? <button className="play-button" disabled={busy} onClick={() => void playNoOverlordAction('choose_mission', undefined, selectedCard.id)}>Choisir cette carte comme mission</button>
+                  : <p>Sélectionne une carte parmi les trois pour lancer la mission.</p>}
+              </>}
+              {noPhase === 'alliances' && <>
+                {me?.isOverlord ? <>
+                  <h2>Alliés et ennemis</h2>
+                  <p>Les gobelins choisissent un allié et un ennemi. La mission commence quand chacun a validé.</p>
+                  <div className="no-alliance-list">
+                    {noHeroIds.map((id) => {
+                      const player = game.players.find((candidate) => candidate.id === id)
+                      const alliance = isRecord(noAlliances[id]) ? noAlliances[id] : null
+                      return <div key={id}><span>{player?.nickname ?? 'Gobelin'}</span><span>{alliance?.allyCardId && alliance?.enemyCardId
+                        ? `${cardById.get(String(alliance.allyCardId))?.title ?? 'Allié'} / ${cardById.get(String(alliance.enemyCardId))?.title ?? 'Ennemi'}`
+                        : 'En attente…'}</span></div>
+                    })}
+                  </div>
+                  {noAllAlliesReady
+                    ? <p className="brief-progress">Toutes les alliances sont prêtes.</p>
+                    : <p>En attente des choix des gobelins…</p>}
+                </> : myAlliance ? <>
+                  <h2>Tes alliés</h2>
+                  <p>Allié : {cardById.get(String(myAlliance.allyCardId))?.title ?? '…'} · Ennemi : {cardById.get(String(myAlliance.enemyCardId))?.title ?? '…'}</p>
+                  <p>Tu peux utiliser ton allié pour garantir une action et remplir ta main d’excuses.</p>
+                </> : <>
+                  <h2>Choisis ton allié et ton ennemi</h2>
+                  <p>Choisis une carte Action ou Excuse comme allié, et une autre carte comme ennemi.</p>
+                  <div className="guided-action-row">
+                    <select className="stare-target-select" value={allianceAllyId} onChange={(event) => setAllianceAllyId(event.target.value)} aria-label="Carte alliée">
+                      <option value="">Allié…</option>
+                      {game.cardIds.map((id) => {
+                        const card = cardById.get(id)
+                        return card ? <option key={id} value={id}>{card.title}</option> : null
+                      })}
+                    </select>
+                    <select className="stare-target-select" value={allianceEnemyId} onChange={(event) => setAllianceEnemyId(event.target.value)} aria-label="Carte ennemie">
+                      <option value="">Ennemi…</option>
+                      {game.cardIds.map((id) => {
+                        const card = cardById.get(id)
+                        return card ? <option key={id} value={id}>{card.title}</option> : null
+                      })}
+                    </select>
+                    <button className="play-button" disabled={busy || !allianceAllyId || !allianceEnemyId || allianceAllyId === allianceEnemyId} onClick={() => void playNoOverlordAction('choose_alliance', undefined, allianceAllyId, undefined, undefined, allianceEnemyId)}>Valider mes alliés</button>
+                  </div>
+                </>}
+              </>}
+              {noPhase === 'adventure' && <>
+                {noGmCanAct || noHeroCanAct ? <>
+                  <h2>{noGmCanAct ? 'Tour du Maître du jeu' : `Tour de ${game.players.find((player) => player.id === noCurrentPlayer)?.nickname ?? '…'}`}</h2>
+                  {noGmCanAct ? <>
+                    <p>Pose un piège, joue un ennemi, pioche trois excuses ou inflige un Regard qui tue.</p>
+                    <div className="guided-action-row guided-stare-row">
+                      {selectedCard?.deckKind === 'excuse' && <button className="play-button" disabled={busy} onClick={() => void playNoOverlordAction('gm_play_trap', undefined, selectedCard.id)}>Poser ce piège</button>}
+                      <select className="stare-target-select" value={noGmEnemyTarget} onChange={(event) => setNoGmEnemyTarget(event.target.value)} aria-label="Gobelin dont l’ennemi est posé">
+                        <option value="">Ennemi à poser…</option>
+                        {noHeroIds.filter((id) => !noDead.includes(id)).map((id) => {
+                          const alliance = isRecord(noAlliances[id]) ? noAlliances[id] : null
+                          const player = game.players.find((candidate) => candidate.id === id)
+                          return alliance?.enemyCardId ? <option key={id} value={id}>{player?.nickname ?? 'Gobelin'} — {cardById.get(String(alliance.enemyCardId))?.title ?? 'Ennemi'}</option> : null
+                        })}
+                      </select>
+                      <button className="secondary-button" disabled={busy || !noGmEnemyTarget} onClick={() => void playNoOverlordAction('gm_play_enemy', noGmEnemyTarget)}>Poser cet ennemi</button>
+                      <button className="secondary-button" disabled={busy} onClick={() => void playNoOverlordAction('gm_refill')}>Piocher 3 excuses</button>
+                      <select className="stare-target-select" value={noGmStareTarget} onChange={(event) => setNoGmStareTarget(event.target.value)} aria-label="Gobelin destinataire d’un Regard">
+                        <option value="">Regard à infliger…</option>
+                        {game.players.filter((player) => !player.isOverlord && !noDead.includes(player.id)).map((player) => <option key={player.id} value={player.id}>{player.nickname} · Nv {player.watchCount + 1}</option>)}
+                      </select>
+                      <button className="secondary-button" disabled={busy || !noGmStareTarget} onClick={() => void playNoOverlordAction('gm_stare', noGmStareTarget)}>Infliger un Regard</button>
+                      <button className="secondary-button" disabled={busy} onClick={() => void playNoOverlordAction('gm_pass')}>Passer</button>
+                    </div>
+                  </> : <>
+                    <p>Raconte ta mésaventure. Tu peux jouer l’excuse sélectionnée, utiliser ton allié ou passer.</p>
+                    <div className="guided-action-row">
+                      {selectedCard?.deckKind === 'excuse' && <button className="play-button" disabled={busy} onClick={() => void playNoOverlordAction('hero_play_excuse', undefined, selectedCard.id)}>Jouer cette excuse</button>}
+                      {Boolean(myAlliance?.allyCardId) && <button className="secondary-button" disabled={busy} onClick={() => void playNoOverlordAction('hero_use_ally')}>Utiliser mon allié</button>}
+                      <button className="secondary-button" disabled={busy} onClick={() => void playNoOverlordAction('hero_pass')}>Passer</button>
+                    </div>
+                  </>}
+                </> : <p>{noCurrentPlayer && game.players.find((player) => player.id === noCurrentPlayer)
+                  ? `${game.players.find((player) => player.id === noCurrentPlayer)?.nickname} agit.`
+                  : 'La partie attend le tour du joueur concerné.'}</p>}
+              </>}
+              {noPhase === 'resolution' && <>
+                <h2>Résolution</h2>
+                {noLastResult && <p>
+                  {noLastResult.playerId === myPlayerId ? 'Tu as joué ton action.' : `${game.players.find((player) => player.id === noLastResult.playerId)?.nickname ?? 'Un joueur'} a joué son action.`}
+                  {noLastResult.skipped ? ' Le tour a été passé.' : noLastResult.gmAction ? ' Le Maître du jeu a joué.' : noLastResult.success === false ? ' L’action a échoué : un Regard qui tue peut être infligé.' : ' L’action a réussi.'}
+                </p>}
+                {noCanContinue && <button className="play-button" disabled={busy} onClick={() => void playNoOverlordAction('resolution_continue')}>Continuer</button>}
+              </>}
+              {noPhase === 'finished' && <>
+                <h2>La partie est terminée</h2>
+                <p>{noReason === 'mission' ? 'Les gobelins ont accompli la mission.' : noReason === 'overlord' ? 'Tous les gobelins sont morts.' : 'La partie s’est terminée.'}</p>
+                <p>{noWinners.length > 0 ? `Gagnant(s) : ${noWinners.map((id) => game.players.find((player) => player.id === id)?.nickname ?? 'Gobelin').join(', ')}.` : 'Le Maître du jeu remporte la partie.'}</p>
+              </>}
+            </section>}
+            {game.mode === 'i_am_overlord' && <section className="guided-mode-panel panel" aria-live="polite">
+              <span className="eyebrow">JE SUIS SEIGNEUR DES TÉNÈBRES</span>
+              <p>Le camp qui épuise toutes ses cartes perd. Le Seigneur agit après tous les adversaires.</p>
+              {iAmPhase === 'finished' ? <>
+                <h2>La partie est terminée</h2>
+                <p>{iAmReason === 'overlord_exhausted' ? 'Le Seigneur n’a plus de cartes : les adversaires gagnent.' : iAmReason === 'adversaries_exhausted' ? 'Les adversaires n’ont plus de cartes : le Seigneur gagne.' : 'La partie s’est terminée.'}</p>
+                <p>{iAmWinners.length > 0 ? `Gagnant(s) : ${iAmWinners.map((id) => game.players.find((player) => player.id === id)?.nickname ?? 'Joueur').join(', ')}.` : 'Aucun.'}</p>
+              </> : <>
+                {iAmIsOverlordTurn ? <>
+                  <h2>Tour du Seigneur</h2>
+                  <p>Obstacles en jeu : {iAmObstacles.length}. Pioche restante : Seigneur {iAmOverlordDeckCount}, adversaires {iAmAdversaryDeckCount}.</p>
+                  <div className="guided-action-row">
+                    {selectedCard?.deckKind === 'excuse' && <button className="play-button" disabled={busy || iAmObstacles.length === 0} onClick={() => void playIAmOverlordAction('overlord_resolve', undefined, selectedCard.id)}>Résoudre l’obstacle</button>}
+                    {selectedCard?.deckKind === 'action' && ['doigt', 'main-doigt'].includes(selectedCard.effect ?? '') && <button className="secondary-button" disabled={busy || iAmObstacles.length === 0} onClick={() => void playIAmOverlordAction('overlord_recover', undefined, selectedCard.id)}>Récupérer un obstacle</button>}
+                    {selectedCard?.deckKind === 'action' && ['main', 'main-doigt'].includes(selectedCard.effect ?? '') && <>
+                      <select className="stare-target-select" value={iAmInterruptExcuseId} onChange={(event) => setIAmInterruptExcuseId(event.target.value)} aria-label="Excuse à jouer avec l’interruption">
+                        <option value="">Excuse…</option>
+                        {(me?.excuses ?? []).map((id) => <option key={id} value={id}>{cardById.get(id)?.title ?? 'Excuse'}</option>)}
+                      </select>
+                      <button className="secondary-button" disabled={busy || !iAmInterruptExcuseValid || iAmObstacles.length === 0} onClick={() => void playIAmOverlordAction('overlord_interrupt', undefined, selectedCard.id, iAmInterruptExcuseId)}>Interrompre l’obstacle</button>
+                    </>}
+                    {selectedCard?.deckKind === 'stare' && <button className="secondary-button" disabled={busy} onClick={() => void playIAmOverlordAction('overlord_resurrect', undefined, selectedCard.id)}>Resusciter des excuses</button>}
+                    {selectedCard?.deckKind === 'action' && selectedCard.effect === 'pouce' && <button className="secondary-button" disabled={busy} onClick={() => void playIAmOverlordAction('overlord_swap', undefined, selectedCard.id)}>Échanger les cartes des camps</button>}
+                    <button className="secondary-button" disabled={busy} onClick={() => void playIAmOverlordAction('overlord_snoop')}>Jouer une carte adverse sans la regarder</button>
+                    <button className="secondary-button" disabled={busy} onClick={() => void playIAmOverlordAction('overlord_pass')}>Passer</button>
+                  </div>
+                  <p className="brief-progress">Une interruption nécessite une Excuse (sans correspondance obligatoire). Résoudre ou récupérer une carte consomme le premier obstacle. Après une action, la main se complète depuis la pioche du camp.</p>
+                  <p className="brief-progress">Le Snoop retire une carte Action adverse et la compte comme jouée sans appliquer son effet. L’échange redistribue les cartes restantes : 6 au Seigneur, 2 par adversaire, le reste aux pioches. Passer avec des obstacles en jeu termine le tour et conserve les obstacles.</p>
+                </> : iAmIsAdversaryTurn ? <>
+                  <h2>Ton tour d’adversaire</h2>
+                  <p>Pose une carte Excuse comme obstacle ou passe.</p>
+                  <div className="guided-action-row">
+                    {selectedCard?.deckKind === 'excuse' && <button className="play-button" disabled={busy} onClick={() => void playIAmOverlordAction('adversary_create_obstacle', undefined, selectedCard.id)}>Poser cet obstacle</button>}
+                    <button className="secondary-button" disabled={busy} onClick={() => void playIAmOverlordAction('adversary_pass')}>Passer</button>
+                  </div>
+                </> : <p>{iAmCurrent && game.players.find((player) => player.id === iAmCurrent)
+                  ? `${game.players.find((player) => player.id === iAmCurrent)?.nickname} agit.`
+                  : 'La partie attend le tour du joueur concerné.'}</p>}
+                {iAmObstacles.length > 0 && <div className="no-alliance-list">
+                  {iAmObstacles.map((obstacle, index) => {
+                    const card = cardById.get(String(obstacle.cardId))
+                    const owner = game.players.find((player) => player.id === String(obstacle.playerId))
+                    return <div key={`${obstacle.playerId}-${index}`}><span>{owner?.nickname ?? 'Adversaire'}</span><span>{card?.title ?? 'Obstacle'}</span></div>
+                  })}
+                </div>}
+                {iAmLastResult && <p><span className="brief-progress">Dernière action : {iAmLastResult.resurrected ? `${iAmLastResult.resurrected} excuse(s) ressuscitée(s)` : iAmLastResult.swapped ? 'Les cartes des camps ont été échangées.' : iAmLastResult.snooped ? 'Une carte adverse a été jouée.' : iAmLastResult.skipped ? 'Le tour a été passé.' : 'Action enregistrée.'}</span></p>}
+              </>}
+            </section>}
             <div
               className={`play-table ${isDragOverTable ? 'is-drop-target' : ''}`}
               onDragOver={(event) => { event.preventDefault(); setIsDragOverTable(true) }}
@@ -1201,21 +1489,17 @@ function App() {
 
             <section className="hand-section">
               <div className="hand-heading">
-                <div><span className="eyebrow">{usesOverlordStareHand ? 'TES REGARDS QUI TUENT' : game.mode === 'brief' ? 'TES CARTES POUR L’HISTOIRE' : 'TES CARTES'}{me && (!me.isOverlord || game.mode === 'yes_master') && me.watchCount > 0 && ` · ${me.watchCount} ${me.watchCount === 1 ? 'Regard noir' : 'Regards noirs'}`}</span><h2>{usesOverlordStareHand ? 'Main du Seigneur des Ténèbres' : 'Ta main'} <span>{usesOverlordStareHand ? '∞' : (me?.actions.length ?? 0) + (me?.excuses.length ?? 0)}</span></h2></div>
-                {usesOverlordStareHand ? (
-                  <span className="overlord-hint">Attribue chaque regard à un gobelin.</span>
-                ) : (
-                  <div className="draw-actions">
-                    {game.mode === 'brief' ? <span className="brief-hand-hint">Sélectionne 6 cartes pour ton histoire.</span> : game.mode === 'yes_overlord' ? <span className="brief-hand-hint">Joue uniquement pendant ton tour.</span> : game.mode === 'yes_master' ? <span className="brief-hand-hint">Joue tes cartes via les actions guidées.</span> : <>
-                      <button className="draw-button action-draw" onClick={() => void draw('action')} disabled={busy || (deckCounts.actions === 0)}>
-                        <img src={`https://lh3.googleusercontent.com/d/${ACTION_BACK_IMAGE_ID}=w80`} alt="" aria-hidden="true" /> Piocher action{deckCounts.actions !== undefined && <small>{deckCounts.actions}</small>}
-                      </button>
-                      <button className="draw-button excuse-draw" onClick={() => void draw('excuse')} disabled={busy || (deckCounts.excuses === 0)}>
-                        <img src={`https://lh3.googleusercontent.com/d/${EXCUSE_BACK_IMAGE_ID}=w80`} alt="" aria-hidden="true" /> Piocher excuse{deckCounts.excuses !== undefined && <small>{deckCounts.excuses}</small>}
-                      </button>
-                    </>}
-                  </div>
-                )}
+<div><span className="eyebrow">{overlordHandMode ? 'TES CARTES DU SEIGNEUR' : game.mode === 'brief' ? 'TES CARTES POUR L’HISTOIRE' : 'TES CARTES'}{me && (!me.isOverlord || game.mode === 'yes_master') && me.watchCount > 0 && ` · ${me.watchCount} ${me.watchCount === 1 ? 'Regard noir' : 'Regards noirs'}`}</span><h2>{overlordHandMode ? 'Main du Seigneur des Ténèbres' : 'Ta main'} <span>{overlordHandMode ? '∞' : handCardCount}</span></h2></div>
+                {overlordHandMode ? (
+                  <span className="overlord-hint">Sélectionne une carte et choisis une action dans le panneau.</span>
+                ) : game.mode === 'brief' ? <span className="brief-hand-hint">Sélectionne 6 cartes pour ton histoire.</span> : game.mode === 'yes_overlord' ? <span className="brief-hand-hint">Joue uniquement pendant ton tour.</span> : game.mode === 'yes_master' ? <span className="brief-hand-hint">Joue tes cartes via les actions guidées.</span> : game.mode === 'no_overlord' || game.mode === 'i_am_overlord' ? <span className="brief-hand-hint">Ta main est gérée par les tours du mode.</span> : <>
+                  <button className="draw-button action-draw" onClick={() => void draw('action')} disabled={busy || (deckCounts.actions === 0)}>
+                    <img src={`https://lh3.googleusercontent.com/d/${ACTION_BACK_IMAGE_ID}=w80`} alt="" aria-hidden="true" /> Piocher action{deckCounts.actions !== undefined && <small>{deckCounts.actions}</small>}
+                  </button>
+                  <button className="draw-button excuse-draw" onClick={() => void draw('excuse')} disabled={busy || (deckCounts.excuses === 0)}>
+                    <img src={`https://lh3.googleusercontent.com/d/${EXCUSE_BACK_IMAGE_ID}=w80`} alt="" aria-hidden="true" /> Piocher excuse{deckCounts.excuses !== undefined && <small>{deckCounts.excuses}</small>}
+                  </button>
+                </>}
               </div>
               <div className="hand-cards">
                 {(me?.actions ?? []).map((id) => {
@@ -1226,23 +1510,25 @@ function App() {
                   const card = cardById.get(id)
                   return card ? <CardTile key={id} card={card} selected={game.mode === 'brief' ? briefSelectionIds.includes(id) : selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onDragStart={game.mode === 'freeplay' ? (event) => dragCard(event, id) : undefined} onDragEnd={game.mode === 'freeplay' ? () => setDraggingCardId(null) : undefined} onClick={() => game.mode === 'brief' ? toggleBriefCard(id) : selectHandCard(id, 'excuse')} /> : null
                 })}
-                {availableStareCards.map((card) => {
+                {renderStareCards.map((card) => {
                   const id = card.id
                   return <CardTile key={id} card={card} selected={selected?.cardId === id} dragging={draggingCardId === id} onHoverChange={setHoveredCardId} onClick={() => selectHandCard(id, 'stare')} />
                 })}
-                {(usesOverlordStareHand ? availableStareCards.length === 0 : (me?.actions.length ?? 0) + (me?.excuses.length ?? 0) === 0) && <p className="no-cards">{usesOverlordStareHand
-                  ? targetPlayers.length === 0 ? 'Aucun gobelin à qui attribuer un regard.' : eligibleStareTargets.length === 0 ? 'Tous les gobelins ont reçu le niveau maximal.' : 'Aucun niveau de regard disponible.'
+                {(overlordHandMode ? renderStareCards.length === 0 : handCardCount === 0) && <p className="no-cards">{overlordHandMode
+                  ? 'Aucun Regard disponible.'
                   : 'Ta main est vide. Pioche une carte pour continuer.'}</p>}
               </div>
               <div className="hand-footer">
                 <span>{game.mode === 'brief'
                   ? game.myGuidedStory ? 'Ton histoire est envoyée ; attends la révélation.' : `${briefSelectionIds.length} carte${briefSelectionIds.length === 1 ? '' : 's'} sélectionnée${briefSelectionIds.length === 1 ? '' : 's'} sur 6.`
-                  : usesOverlordStareHand
-                    ? activeStareTarget ? `Prochain niveau pour ${activeStareTarget.nickname} : ${activeStareTarget.watchCount + 1}.` : 'Aucun gobelin ne peut recevoir de regard.'
+                  : overlordHandMode
+                    ? 'Sélectionne une carte et choisis une action guidée.'
                     : game.mode === 'yes_master'
                       ? 'Sélectionne tes cartes puis choisis une action guidée.'
-                    : 'Choisis une carte ou glisse-la sur le tapis pour la poser.'}</span>
-                {game.mode === 'freeplay' && (me?.isOverlord ? (
+                      : game.mode === 'no_overlord' || game.mode === 'i_am_overlord'
+                        ? 'Sélectionne une carte et utilise une action guidée.'
+                        : 'Choisis une carte ou glisse-la sur le tapis pour la poser.'}</span>
+                {(game.mode === 'freeplay' || (game.mode !== 'no_overlord' && game.mode !== 'i_am_overlord')) && (me?.isOverlord ? (
                   <div className="selected-actions overlord-actions">
                     <select className="stare-target-select" value={activeStareTargetId} onChange={(event) => { setStareTargetId(event.target.value); setSelected(null); setHoveredCardId(null) }} disabled={eligibleStareTargets.length === 0} aria-label="Gobelin destinataire du Regard qui tue">
                       {eligibleStareTargets.length === 0 && <option value="" disabled>Aucun niveau disponible</option>}
@@ -1309,8 +1595,17 @@ function App() {
       <header className="topbar landing-nav">
         <a className="brand" href="#"><span className="brand-mark">OS</span><span>Oui, Seigneur des Ténèbres</span></a>
         <span className="version-pill">VERSION MINIMALE · FREEPLAY</span>
+<button className="suggestion-trigger" onClick={() => { setRulesOpen(true); setError('') }} aria-label="Ouvrir les règles">
+          <span aria-hidden="true">📖</span><span className="suggestion-trigger-label">Règles</span>
+        </button>
         <SuggestionWidget nickname={nickname.trim() || null} roomId={null} onlineReady={onlineReady} />
-      </header>
+        </header>
+        {rulesOpen && <div className="suggestion-modal-backdrop" role="presentation" onClick={() => setRulesOpen(false)}>
+          <section className="suggestion-modal" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title" onClick={(event) => event.stopPropagation()}>
+            <header><div><span className="eyebrow">OSDT · RÈGLES</span><h2 id="rules-modal-title">Règles du jeu</h2></div><button className="modal-close" onClick={() => setRulesOpen(false)} aria-label="Fermer">×</button></header>
+            <p>Consulte le document complet des règles ici : <a href="https://docs.google.com/document/d/1FmSyd_Tt05JYVRhnyJqdIwiXAPaZmf-3-XBVw9LQ88U/edit" target="_blank" rel="noopener noreferrer">Ouvrir les règles</a></p>
+          </section>
+        </div>}
       <section className="start-card">
         <div className="start-intro">
           <span className="eyebrow">QUE LE RÉCIT COMMENCE</span>
