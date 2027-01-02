@@ -217,6 +217,11 @@ function App() {
   const [excuseHandSize, setExcuseHandSize] = useState(3)
   const [nonOverlordVariant, setNonOverlordVariant] = useState<NonOverlordVariant>('short')
   const [selectedSets, setSelectedSets] = useState<Record<BaseSetKey, boolean>>({ red: true, green: true })
+  const [customCardOpen, setCustomCardOpen] = useState(false)
+  const [customCardTitle, setCustomCardTitle] = useState('')
+  const [customCardDescription, setCustomCardDescription] = useState('')
+  const [customCardType, setCustomCardType] = useState('item')
+  const [customCardImageUrl, setCustomCardImageUrl] = useState('')
   const [includeGreenSpecialActions, setIncludeGreenSpecialActions] = useState(false)
   const [selected, setSelected] = useState<SelectedCard>(null)
   const [briefSelectionIds, setBriefSelectionIds] = useState<string[]>([])
@@ -1147,7 +1152,7 @@ async function joinRoom() {
                       {yesMasterPlayers.map((player) => <option key={player.id} value={player.id}>{player.nickname}</option>)}
                     </select>
                     <button className="play-button" disabled={busy || !yesMasterTargetId} onClick={() => void playYesMasterAction('accuse', yesMasterTargetId)}>Accuser ce joueur</button>
-                  </div>}
+</div>}
               </>}
               {yesMasterPhase === 'master_accuse' && me?.id !== currentMaster?.id && <p>Le Maître prépare la mission ou désigne le prochain joueur.</p>}
               {yesMasterPhase === 'master_draw' && game.modeState.currentPlayerId === myPlayerId && <>
@@ -1428,7 +1433,7 @@ async function joinRoom() {
                     <button className="secondary-button" disabled={busy} onClick={() => void playIAmOverlordAction('overlord_snoop')}>Jouer une carte adverse sans la regarder</button>
                     <button className="secondary-button" disabled={busy} onClick={() => void playIAmOverlordAction('overlord_pass')}>Passer</button>
                   </div>
-                  <p className="brief-progress">Une interruption nécessite une Excuse (sans correspondance obligatoire). Résoudre ou récupérer une carte consomme le premier obstacle. Après une action, la main se complète depuis la pioche du camp.</p>
+                  <p className="brief-progress">Une interruption nécessite une Excuse (sans correspondance obligatoire). Résoudre ou récupérer une carte consomme le premier obstacle. Après une action, la main se complète depuis la pioche du camp. Snoop : le joueur choisit s'il pioche une carte Excuse ou Action dans la main adverse. Pouce : le Seigneur récupère toutes les cartes des joueurs, puis donne les siennes réparties aux adversaires.</p>
                   <p className="brief-progress">Le Snoop retire une carte Action adverse et la compte comme jouée sans appliquer son effet. L’échange redistribue les cartes restantes : 6 au Seigneur, 2 par adversaire, le reste aux pioches. Passer avec des obstacles en jeu termine le tour et conserve les obstacles.</p>
                 </> : iAmIsAdversaryTurn ? <>
                   <h2>Ton tour d’adversaire</h2>
@@ -1605,7 +1610,28 @@ async function joinRoom() {
             <header><div><span className="eyebrow">OSDT · RÈGLES</span><h2 id="rules-modal-title">Règles du jeu</h2></div><button className="modal-close" onClick={() => setRulesOpen(false)} aria-label="Fermer">×</button></header>
             <p>Consulte le document complet des règles ici : <a href="https://docs.google.com/document/d/1FmSyd_Tt05JYVRhnyJqdIwiXAPaZmf-3-XBVw9LQ88U/edit" target="_blank" rel="noopener noreferrer">Ouvrir les règles</a></p>
           </section>
-        </div>}
+</div>}
+      {customCardOpen && <div className="suggestion-modal-backdrop" role="presentation" onClick={() => setCustomCardOpen(false)}>
+        <section className="suggestion-modal" role="dialog" aria-modal="true" aria-labelledby="custom-card-modal-title" onClick={(event) => event.stopPropagation()}>
+          <header><div><span className="eyebrow">OSDT · CARTE PERSONNALISÉE</span><h2 id="custom-card-modal-title">Créer une carte</h2></div><button className="modal-close" onClick={() => setCustomCardOpen(false)} aria-label="Fermer">×</button></header>
+          <div className="custom-card-form">
+            <label>Titre <input value={customCardTitle} onChange={(e) => setCustomCardTitle(e.target.value)} maxLength={60} placeholder="Titre de la carte" /></label>
+            <label>Description <textarea value={customCardDescription} onChange={(e) => setCustomCardDescription(e.target.value)} maxLength={500} placeholder="Description de la carte" rows={3} /></label>
+            <label>Type <select value={customCardType} onChange={(e) => setCustomCardType(e.target.value)}>
+              {['item','place','character','monster','event','special'].map((t) => <option key={t} value={t}>{t}</option>)}
+            </select></label>
+            <label>URL de l'image <input value={customCardImageUrl} onChange={(e) => setCustomCardImageUrl(e.target.value)} placeholder="https://..." /></label>
+            <div className="custom-card-preview">
+              <div className="custom-card-blank">
+                {customCardImageUrl && <img src={customCardImageUrl} alt="" className="custom-card-image" />}
+                <span className="custom-card-symbol">{customCardType}</span>
+                <span className="custom-card-title">{customCardTitle || 'Titre'}</span>
+                <span className="custom-card-description">{customCardDescription || 'Description'}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+</div>}
       <section className="start-card">
         <div className="start-intro">
           <span className="eyebrow">QUE LE RÉCIT COMMENCE</span>
@@ -1644,8 +1670,9 @@ async function joinRoom() {
             <input type="checkbox" checked={includeGreenSpecialActions} onChange={() => setIncludeGreenSpecialActions((value) => !value)} />
             <span>Inclure les cartes actions spéciales</span><small>12 cartes</small>
           </label>}
-        </fieldset>
-        <label className="field-label" htmlFor="nickname">TON PSEUDO</label>
+</fieldset>
+          <button type="button" className="secondary-button" onClick={() => setCustomCardOpen(true)}>Créer une carte personnalisée</button>
+          <label className="field-label" htmlFor="nickname">TON PSEUDO</label>
         <input id="nickname" className="text-input" value={nickname} maxLength={24} placeholder="Ex. Gobelin numéro 4" onChange={(event) => setNickname(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !joinCode) void startLocal() }} />
         <div className="start-actions">
           <button className="primary-button" disabled={busy || selectedActionCards.length < 3 || selectedExcuseCards.length < 3} onClick={() => void createRoom()}><span>✦</span> Créer une salle en ligne</button>
